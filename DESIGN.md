@@ -7,7 +7,7 @@ Descriptive analytics only. Runs locally. Free data and tools.
 ## Point-in-time rules
 - Every row has `about_date` (what day it describes), `known_as_of` (when the world knew it) and `ingested_at` (when we got it).
 - Raw data is append-only. Corrections arrive as new versions.
-- Queries take an `as_of` date and only see rows with `known_as_of <= as_of`.
+- Queries take an `as_of` date and only see rows with `known_as_of <= as_of` (and, for versioned rows, `known_until > as_of` or null).
 
 ## Sources
 - **Tiingo**: raw (unadjusted) daily prices, split factor, dividends. Free API key.
@@ -16,117 +16,110 @@ Descriptive analytics only. Runs locally. Free data and tools.
 ## Identity
 - `ingestion/tickers.txt` is the only hand-edited list.
 - Ingestion fetches each new ticker's CIK from SEC (`company_tickers.json`).
-- dbt builds `fnd_security` / `mart_security`: `security_key`, `ticker`, `cik`, `name`. CIK joins prices to fundamentals.
+- `ds_security`: `security_key`, `ticker`, `cik`, `name`. CIK joins prices to fundamentals.
 
 ## Layers
 1. `ingestion/`: Python pulls → Parquet in `data/raw/source=<src>/dataset=<ds>/ingest_date=<date>/<name>_<HHMMSS UTC>.parquet`
    - `ingest.py` (entry), `common.py`, `sec.py` (CIKs + fundamentals), `tiingo.py` (prices). One file per source, an exception to the few-files rule.
-2. `transformation/`: dbt v2 (Rust engine, built-in DuckDB adapter) → `data/warehouse.duckdb`
-3. `serving/`: MCP server, dashboards. Read-only.
+2. `transformation/`: dbt v2 (Rust engine, built-in DuckDB adapter) → `data/warehouse.duckdb` (prod) / `data/dev_warehouse.duckdb` (dev)
+3. `serving/`: features (`features/`: `registry`, `inputs` + `sql/` (point-in-time loaders), `helpers`, `engine` (compute), `definitions` (the features)) and the MCP server.
 
-`data/` is gitignored. One `pyproject.toml` (uv, Python 3.12).
+`data/` is gitignored. One `pyproject.toml` (uv, Python 3.12). `make run_pipeline` = ingest, then `dbt build --select staging intermediate datasets`.
 
 ## dbt layers
-- **staging** (views): 1:1 with raw. Renames, casts types, light filters.
-- **foundation** (tables): shared source facts, versioned with `known_as_of` / `known_until` plus `ingested_at`. `fnd_security`, `fnd_price_daily`, `fnd_fundamental`.
-- **marts**: what people and serving read. `mart_security`, `mart_daily_price`, `mart_eps_annual`, `mart_eps_quarterly`, the factor library `mart_factor_value`, and its wide read view `mart_factors_daily`.
+Rule: each layer reads only from the layers before it; no dataset reads another dataset.
+- **staging** (views): 1:1 with raw. Renames, casts types, filters to 10-K/10-Q (+ amendments). No joins.
+- **intermediate** (`int_`): building blocks, not for users. Reads staging only.
+  - `int_ticker_map`: every ticker ↔ CIK pair seen.
+  - `int_splits`: one row per split with the running `split_index`.
+  - `int_sec_facts`: every SEC fact, one row per fact per filing (incremental).
+- **datasets** (`ds_`): point-in-time data people and features read. Hedge funds call these datasets (security master, market data, fundamentals). Reads staging + intermediate.
+  - `ds_security`, `ds_price_daily` (every price version), `ds_eps_annual`, `ds_eps_quarterly`.
+- Features live outside dbt, in Python (see Features).
+- Rejected: storing derived data (returns, factors) in tables. Precomputed returns use the latest price version, so they're wrong for an earlier `as_of`.
+
+## Incremental models
+Standard dbt pattern: `is_incremental()` + `ingested_at > (SELECT MAX(ingested_at) FROM {{ this }})`.
+- `int_sec_facts`: append; anti-join skips facts already stored (daily SEC pulls repeat history).
+- `ds_price_daily`: delete+insert on (`security_key`, `about_date`, `version_no`). For each day the new rows touch, the stored current version is reloaded, new versions are added after it, and its `known_until` is closed (type 2 history, built incrementally).
+- `ds_eps_annual`: append.
+- `ds_eps_quarterly`: append. New facts are compared with the latest stored value of their quarter; only new quarters, restatements and derived Q4s are added.
+- `int_ticker_map`, `int_splits`, `ds_security`: full rebuild (tiny).
+- A schema change (new column) on an incremental model needs one `--full-refresh`.
+- A split that arrives late or is corrected changes past `split_index`: `ds_price_daily --full-refresh`.
+- Verified on scratch copies: rolling back recent ingests and running incremental gives identical tables.
 
 ## Adjusted prices
-Never stored. `mart_daily_price.split_index` is the running product of split factors. Split-adjusted close for day d as seen on date A = `close_d * split_index_d / split_index_A`. Using A = today reproduces what a naive dataset shows.
+Never stored. `split_index` = running product of split factors (from `int_splits`, on `ds_price_daily`). Split-adjusted close for day d as seen on date A = `close_d * split_index_d / split_index_A`.
+Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is computed when features load prices. A return over n days = `tr_index / tr_index n days ago - 1`.
 
-## Factor library (`mart_factor_value`)
-- **"Factor"** is the hedge fund term for a feature: a number per stock per day expected to help explain returns (momentum, value, volatility, size). A fund's shared collection of them is its factor library.
-- **Owned by its users, in marts.** Foundation holds only shared source facts. Teams own their factor logic, versions and bug fixes.
-- **Long and append-only:** `security_key, about_date, factor, factor_version, value, known_as_of, computed_at`.
-  - Rows are never updated or deleted, and the table is never rebuilt (`full_refresh: false`).
-  - Each run appends a row only when a value changed, at the same or an earlier `known_as_of`: new days, a late filing, a restatement, a price correction, or a formula fix without a version bump.
-  - Long fits append-only: a new factor or version appends only its own rows, with no new columns and no repeated unchanged values.
-  - Values are `DOUBLE`. A rare text or category factor would get its own small table.
-- **Two dates on every row:**
-  - `known_as_of`: when the inputs were public.
-  - `computed_at`: when our pipeline produced the row.
-  - "What was knowable on A?" filters `known_as_of`. "What did our system show on A?" also filters `computed_at`, so a bug that was later fixed still shows up.
-- **`factor_version`:** bumped in the PR that changes a formula. Old versions' rows stay. Readers get the latest version unless they pin one.
-- **Factors (v1):**
-  - Price: `ret_1d/21d/63d/252d` (total return), `mom_12_1`, `vol_21d/63d` (annualised), `beta_252d` vs SPY, `drawdown_252d`, `avg_dollar_volume_21d`.
-  - Fundamental: `eps_fy`, `eps_ttm`, `pe_ratio`, `earnings_yield`, `shares_outstanding`, `market_cap`.
-  - `pe_ratio` / `earnings_yield` v1 use the last fiscal year's EPS; v2 use TTM EPS (last 4 quarters).
-- **How `known_as_of` is set:**
-  - **Price factors:** the latest `known_as_of` among the prices in that factor's window. A correction only re-dates the factors whose window it touches. Splits never change them, because they're built from daily returns.
-  - **Fundamental factors:** for day d as known at K, the latest fiscal year ended before d, from filings made by K. TTM sums the latest 4 quarters ended before d (each at its latest version filed by K), and only if they are consecutive. K is d itself plus every filing in the 3 years after d, so late 10-Ks and restated comparatives create new rows for past days.
-- **Code:**
-  - Each family is a macro of readable CTEs: `macros/price_factors.sql`, `macros/fundamental_factors.sql`.
-  - Adding a factor is one line in the family's `VALUES` list.
-- **Reading it:**
-  - `mart_factors_daily`: wide, as known on each row's own day, for ML and backtests. Built by the `factors_wide(factors, versions)` macro. `pe_ratio` and `earnings_yield` are pinned to v2, so a day without TTM is empty instead of silently falling back to v1.
-  - `marts.factor_values_as_of(as_of [, computed_by := ts])`: DuckDB table macro for any as-of date, created after each build.
-- **Incremental:** a run recomputes from the last `known_as_of` minus 10 days (prices read 400 days back for windows; fundamentals 3 years back for late filings) and compares with stored rows. A rerun with no new data appends nothing. A new factor or version is backfilled once with `--vars '{factor_since: "1900-01-01"}'`; unchanged rows aren't re-appended. Window sums over shorter inputs differ in the last bits, so the comparison uses a 1e-9 relative tolerance.
-- **Tests:** `tests/assert_factors_no_lookahead.sql` fails if any value is known before its day.
-- **Rejected:**
-  - wide tables per family: append-only would repeat unchanged columns
-  - a YAML registry
-  - auto-bumped versions: text and compiled-SQL hashes change on non-logic edits
+## Features (pandas functions, computed on query)
+- **"Factor"/"feature":** a number per stock per day expected to help explain returns (momentum, volatility, value, size).
+- **Goal changed:** the demo is MCP-only, so features are Python, not SQL in the warehouse. The MCP shows the load SQL and each feature's code.
+- **A feature = a pandas function** in `serving/features/definitions.py` (where people add features), registered with `@feature(category, description, inputs)`. `inputs` maps a dataset to the calendar days of history it needs before the first output day, e.g. `{"prices": 7, "eps_annual": 450}`.
+  - It receives one dataframe per input, already filtered to what was known on `as_of`, indexed by (ticker, about_date), and returns a Series on that index. It never reads the warehouse, so it can't see past `as_of`.
+  - The framework (not the feature) loads data in DuckDB: one point-in-time SQL file per input (`features/sql/<input>.sql`; a new dataset = a new file), with the largest lookback any requested feature needs. `prices` also gets `total_return` (SQL) and `tr_index` (pandas). SPY is always loaded, for beta.
+  - Joining datasets: `latest_known(frame, events, on="filed_date")` = for each day, the latest filing known by then (not by `period_end`), keeping one row per filing (a 10-K repeats past years).
+- **Changing a formula** = a new name (`vol_21d_v2`), since nothing is stored and old answers would silently change.
+- **Features (11):** `ret_1d/21d/63d/252d` (total return), `mom_12_1` (12 months back to 1 month back), `vol_21d/63d` (annualised), `beta_252d` vs SPY (covariance / variance), `drawdown_252d`, `avg_dollar_volume_21d`, `earnings_yield` (latest 10-K EPS on today's share basis / close).
+- **Usage pattern:** training / validation / test = 2–3 calls with different date ranges and `as_of`. `materialize_features` saves a set to `data/sandbox.duckdb`, logged in `_manifest` (features, tickers, as_of, dates), so anyone can see how it was made. Delete the file to discard.
+- **Sandbox is a separate DuckDB file:** DuckDB allows one writer per file, so writing into the warehouse would block `dbt build`.
+- Rejected:
+  - SQL table functions generated by dbt from a Jinja registry: worked, but only useful if people query SQL directly.
+  - Feast: expects precomputed feature tables (wrong for earlier `as_of`) and has no idea of versions (`known_until`).
+  - Ibis (Python → SQL): wordier generated SQL, a new library; pandas is what ML engineers write.
+- **Scale:** pandas holds everything in memory. At thousands of tickers, process tickers in batches (features are per ticker; SPY rides along), or switch to Polars.
+- **Look-back inside the frame** (e.g. `shift(-1)`) isn't blocked. A generic test would compute, cut the last N days, recompute and compare.
 
 ## AI layer (`serving/mcp_server.py`)
-- Local MCP server (official `mcp` Python package). Reads marts only, read-only, opening the DuckDB file per call so `dbt build` can still write.
-- Every tool requires `as_of`, so the AI can't look ahead:
-  - `list_securities(as_of)`
-  - `get_prices(ticker, start, end, as_of)`: `adj_close` is split-adjusted as seen on `as_of`
-  - `get_factors(tickers, start, end, as_of, factors?, computed_by?)`: via `factor_values_as_of`
-  - `compare_as_of(ticker, factor, about_date, as_of)`: every version of one value, and when each became known
-- No raw-SQL tool: it would let the AI skip `as_of`.
-- Results are capped at 5000 rows.
+- Local MCP server (official `mcp` Python package). Reads the warehouse read-only, opening DuckDB per call so `dbt build` can still write. Every data tool requires `as_of`. No raw-SQL tool. Results capped at 5000 rows.
+- Tools: `list_securities`, `get_prices` (as-of version filter, split-adjusted as seen on `as_of`), `list_features` (name, description, inputs, code), `get_features` (rows + load SQL + feature code), `materialize_features`, `list_materialized`.
 
 ## Decisions and compromises
 - **`security_key` = md5(CIK).** Not FIGI (no source uses it). CIK survives ticker renames. It breaks if a second share class (GOOG + GOOGL) is added, so a `unique` test on `security_key` guards against that.
-- **Ticker renames:** edit `tickers.txt` (FB → META). The new ticker resolves to the same CIK, so it gets the same `security_key`. Prices from both tickers merge into one history, and `fnd_security` shows the latest ticker.
+- **Ticker renames:** edit `tickers.txt` (FB → META). The new ticker resolves to the same CIK, so it gets the same `security_key`. Prices from both tickers merge into one history, and `ds_security` shows the latest ticker.
 - **SPY is prices only.** It's a fund with no company financials (companyfacts returns 404), so it's used purely as a benchmark.
-- **Incremental prices, completed days only.** New tickers backfill from 2010. Existing tickers re-pull the last 7 days to catch late corrections. The end date is the last completed day: today only after 6 pm ET, else yesterday, so partial bars never land. Weekends and holidays just return no rows. A ticker is skipped if it was already fetched up to that end date (`data/ingest_state.json`).
-- **Fundamentals: once a day, new filings only.** SEC only serves the whole file per company, so each company is fetched at most once a day, and only facts from filings not already in raw are written. Raw grows by new filings, not full copies.
-- **Retries and exit code.** HTTP 429/5xx retry with backoff. Ingestion exits non-zero if any ticker fails, so CI shows red.
+- **Incremental prices, completed days only.** New tickers backfill from 2010. Existing tickers re-pull the last 7 days to catch late corrections. The end date is the last completed day: today only after 6 pm ET, else yesterday, so partial bars never land. A ticker is skipped if it was already fetched up to that end date (`data/ingest_state.json`).
+- **Fundamentals: once a day, new filings only.** SEC only serves the whole file per company, so each company is fetched at most once a day, and only facts from filings not already in raw are written.
+- **Retries and exit code.** HTTP 429/5xx retry with backoff. Ingestion exits non-zero if any ticker fails.
 - **Raw files carry a time suffix**, so same-day runs never overwrite each other.
-- **Skipped GOOG and BRK-B.** GOOG would duplicate GOOGL. BRK-B reports EPS per Class A share, which would need a conversion.
-- **Staging is views, 1:1 with raw.** It renames, casts types and filters to 10-K/10-Q filings (plus amendments). No joins.
+- **Skipped GOOG and BRK-B.** GOOG would duplicate GOOGL. BRK-B reports EPS per Class A share.
 - **Tiingo's adjusted columns are dropped.** They're adjusted as of today, which is look-ahead. We compute our own.
-- **Price `known_as_of` is set in foundation.** First seen = the trading day; a later changed value = the day we saw it.
-- **Price versions:** a hash of the values is compared between ingests, and a new version appears only when it changes (a revert also counts as a change). `known_until` = the next version's `known_as_of`, so an as-of query is a simple range check.
-- **Prices need a CIK.** They join to their security through the CIK lookup, so a ticker missing from SEC's list is dropped from foundation.
-- **Fundamentals:** repeated facts collapse to the first one ingested. SEC filings never change, and a correction comes as a new filing (10-K/A).
-- **Restructured companies:** GOOGL (2015), DIS (2019) and XOM (2026, new parent ExxonMobil Holdings Corp, CIK 2115436; old CIK 34088) got new CIKs. Fundamentals before that sit under the old CIK and aren't fetched. XOM is the worst case, with only filings since Aug 2026. The fix, if needed, is a small hand-made `predecessor_ciks.csv`.
-
-- **Fresh builds only know the corrected price.** A price corrected before the first build gives factors only the corrected value (known from the correction date). Live append-only runs record both.
-- **P/E v2 uses TTM EPS.** v1 (latest 10-K) can be up to 15 months stale. v1 rows stay and keep being computed for anyone who pinned it.
-- **Quarterly EPS (`mart_eps_quarterly`).** A quarter is keyed by `period_end`; `fiscal_year`/`fiscal_period` describe the filing, not the number, so they're ignored.
-  - Each 10-Q also repeats last year's quarter for comparison. The same value (up to cent rounding, after splits) is not a new version. A different value is a restatement and gets a row, known from that filing date (e.g. JPM Q1 2012, London Whale, 1.31 → 1.19 by 10-Q/A; MSFT and BA 2017 after the new revenue rules).
-  - Q4 is often not filed on its own, so Q4 = full year − 9 months, only from that year's own 10-K and only if Q4 wasn't filed. A 10-K/A or a later comparison column can restate the year while the 9-month value is still old (AAPL's Jan 2010 10-K/A gave a bogus 4.61).
-  - EPS doesn't add up exactly across quarters (share counts change), so a derived Q4 can be a few cents off.
-- **Share basis.** EPS and share counts are filed on the share basis of their filing date. Both are moved onto each day's basis with `split_index` (EPS ÷ splits since filing, shares × splits since filing).
-- **"Naive" = as known today.** `factor_values_as_of(today)` gives what a look-ahead dataset shows (final restated values, no filing delay), so no separate naive columns.
+- **Price `known_as_of`:** first seen = the trading day; a later changed value = the ingest date.
+- **Price versions:** a hash of the values is compared between ingests; a new version only when it changes (a revert also counts). `known_until` = next version's `known_as_of`. Example: 31 prices for 2026-11-09 got revised volumes on 11-11; as of 11-10 the old volume is returned.
+- **Prices need a CIK.** A ticker missing from SEC's list is dropped from `ds_price_daily`.
+- **Fundamentals:** repeated facts collapse to the first one ingested. SEC filings never change; a correction comes as a new filing (10-K/A).
+- **Restructured companies:** GOOGL (2015), DIS (2019) and XOM (2026, new CIK 2115436; old CIK 34088) got new CIKs. Earlier fundamentals sit under the old CIK and aren't fetched. Fix if needed: a small `predecessor_ciks.csv`.
+- **Quarterly EPS (`ds_eps_quarterly`).** A quarter is keyed by `period_end`; `fiscal_year`/`fiscal_period` describe the filing, not the number, so they're ignored.
+  - Each 10-Q repeats last year's quarter. The same value (up to cent rounding, after splits) is not a new version. A different value is a restatement, known from that filing date (JPM Q1 2012 London Whale 1.31 → 1.19; MSFT and BA 2017 revenue rules).
+  - Q4 = full year − 9 months, only from that year's own 10-K and only if Q4 wasn't filed (AAPL's Jan 2010 10-K/A gave a bogus 4.61). `is_derived` flags it, as point-in-time vendors do.
+  - EPS doesn't add up exactly across quarters, so a derived Q4 can be a few cents off.
+  - `calendar_quarter` (e.g. 2024-Q3) from 45 days before `period_end`, so a quarter ending Jan 1 is still Q4. Fiscal quarter isn't derived (each company's fiscal year differs; SEC's labels describe the filing).
+- **Share basis.** EPS is filed on the share basis of its filing date; `split_index_at_filed` moves it onto any later basis.
 - **Split/dividend known on the ex-date.** Tiingo has no announcement date.
-- **Rolling factors need a full window**, e.g. `vol_63d` is null for the first 63 days.
+- **Rolling features need a full window**, e.g. `vol_63d` is null for the first 63 days.
+- **Tests:** `tests/assert_datasets_no_lookahead.sql` (no price known before its day, no EPS filed on/before its period end), plus unique/not_null in schema files.
 
 ## Known gaps
-- **Survivorship bias:** the list is today's big companies. Showing the bias would need delisted stocks, which free sources don't cover well.
-- **Real price corrections** are rare, so a demo of one would have to be staged.
-- **Multi-class companies:** V has no plain diluted EPS (it reports per class), so no P/E. GOOGL and META have no single cover-page share count, so no market cap. MA's share counts are sparse.
-- **Split corrections aren't versioned:** `split_index` uses the current split factors for every price version. No split has been corrected so far.
-- **PFE's Viatris spin-off (2020-11-17)** comes from Tiingo as a 1.054 split. That's right for adjusted prices, but EPS and share counts get moved by it as if shares changed.
-- **Tagging errors in SEC data are kept as filed.** AMZN's 2012 10-K swaps 2011 and 2012 quarterly EPS; the next filing fixes it. A point-in-time view should show what the feed said.
-- **Gaps in quarterly EPS:** TSLA 2012–2016 and GOOGL 2015 (Alphabet change) are missing quarters.
-- **XOM fundamentals** only start in Aug 2026 (new CIK, see above).
+- **Survivorship bias:** the list is today's big companies.
+- **Real price corrections** are rare (only volume revisions seen so far).
+- **Multi-class companies:** V has no plain diluted EPS (per class). GOOGL and META have no single cover-page share count. MA's share counts are sparse.
+- **Split corrections aren't versioned:** `split_index` uses the latest split factors for every price version.
+- **PFE's Viatris spin-off (2020-11-17)** comes from Tiingo as a 1.054 split, so EPS gets moved by it as if shares changed.
+- **Tagging errors in SEC data are kept as filed.** AMZN's 2012 10-K swaps 2011 and 2012 quarterly EPS; the next filing fixes it.
+- **Gaps in quarterly EPS:** TSLA 2012–2016 and GOOGL 2015 (Alphabet change).
+- **XOM fundamentals** only start in Aug 2026 (new CIK).
 
 ## Demo highlights
-Questions where naive data gives the wrong answer:
-- **Splits:** NVDA (2021, 2024), AAPL (2014, 2020), TSLA, AMZN, GOOGL, AVGO, WMT. Adjusted prices in naive data show values nobody saw at the time.
-- **EPS restated after a split:** NVDA's fiscal-2021 diluted EPS was first filed as 6.90 (2021-02-26) and later as 1.73 (2022-03-18). This changes the P/E.
-- **Filing delay and restatement, one row:** NVDA's P/E for 2021-02-01 has three versions in `mart_factor_value`:
-  - 117.1, known 2021-02-01: FY2020 EPS, the latest filed.
-  - 76.7, known 2021-02-26: the FY2021 10-K was filed.
-  - 76.5, known 2022-03-18: FY2021 EPS restated (1.73 post-split vs 6.90 pre-split, a rounding difference).
-  - `factor_values_as_of('2021-02-01' / '2021-03-01' / today)` returns each in turn.
-- **Split basis:** on 2021-08-02, after NVDA's 4:1 split, the stale EPS of 6.90 becomes 1.725 on the new basis. P/E stays continuous (about 114) instead of jumping 4×.
+- **Splits:** NVDA (2021, 2024), AAPL (2014, 2020), TSLA, AMZN, GOOGL, AVGO, WMT. Naive adjusted prices show values nobody saw at the time.
+- **EPS restated after a split:** NVDA's fiscal-2021 diluted EPS was first filed as 6.90 (2021-02-26) and later as 1.73 (2022-03-18).
+- **Price correction as of:** AAPL 2026-11-09 volume differs as of 11-10 vs 11-12.
+- **Feature check:** NVDA 2021-03-01: `ret_21d` 0.0606, `ret_252d` 1.0522, `mom_12_1` 0.935, `vol_21d` 0.491, `beta_252d` 1.3485, `drawdown_252d` -0.0971.
 - **Different fiscal years:** NVDA's ends in January, AAPL's in September, MSFT's in June.
-- **Dividends:** price return vs total return.
+- **Full build in ~2 s:** features are computed on query, not at build time.
+- **Earnings yield:** NVDA jumps from 0.85% to 1.26% on 2021-02-26, the day its 10-K was filed.
+- To rebuild with earnings features: P/E with filing delay and restatement (NVDA 2021-02-01: 117.1 → 76.7 → 76.5); TTM vs annual P/E (NVDA 2026-11-13: 20.6 vs 33.2).
 
 ## Open
-MCP client, demo questions.
+1. More earnings features (`eps_ttm`, `pe_ratio`), from `ds_eps_*` (needs an `eps_quarterly` input).
+2. README.md as the demo walkthrough (layer diagram started).

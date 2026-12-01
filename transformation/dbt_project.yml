@@ -20,6 +20,3 @@ models:
     datasets:
       +materialized: table
       +schema: datasets
-    features:
-      +materialized: table
-      +schema: features

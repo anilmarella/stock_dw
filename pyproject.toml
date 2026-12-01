@@ -6,6 +6,7 @@ dependencies = [
     "dbt>=2.0",
     "duckdb",
     "mcp>=2.3.0",
+    "pandas>=3.1.2",
     "pyarrow",
     "python-dotenv",
     "requests",
