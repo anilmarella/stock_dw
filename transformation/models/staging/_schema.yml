@@ -1,5 +1,22 @@
 version: 2
 
+sources:
+  - name: sec
+    description: SEC EDGAR files landed by ingestion (raw parquet, one folder per ingest date).
+    config:
+      meta:
+        external_location: "read_parquet('{{ var(\"raw_path\") }}/source=sec/dataset={name}/*/*.parquet', hive_partitioning = TRUE, union_by_name = TRUE)"
+    tables:
+      - name: company_tickers
+      - name: companyfacts
+  - name: tiingo
+    description: Tiingo daily prices landed by ingestion (raw parquet, one folder per ingest date).
+    config:
+      meta:
+        external_location: "read_parquet('{{ var(\"raw_path\") }}/source=tiingo/dataset={name}/*/*.parquet', hive_partitioning = TRUE, union_by_name = TRUE)"
+    tables:
+      - name: prices
+
 models:
   - name: stg_tiingo__prices
     description: Raw daily prices from Tiingo, one row per ticker, day and ingest run. Unadjusted.

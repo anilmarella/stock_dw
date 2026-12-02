@@ -14,9 +14,16 @@ models:
     staging:
       +materialized: view
       +schema: staging
+      +docs:
+        node_color: "#6b7385"
     intermediate:
       +materialized: table
       +schema: intermediate
+      +docs:
+        node_color: "#a48fe0"
     datasets:
       +materialized: table
       +schema: datasets
+      +docs:
+        node_color: "#6f4fd0"
+

@@ -18,8 +18,5 @@ SELECT
     ingested_at,
     ingest_date
 FROM
-    READ_PARQUET(
-        '{{ var("raw_path") }}/source=sec/dataset=companyfacts/*/*.parquet',
-        hive_partitioning = TRUE, union_by_name = TRUE
-    )
+    {{ source('sec', 'companyfacts') }}
 WHERE form IN ('10-K', '10-Q', '10-K/A', '10-Q/A')

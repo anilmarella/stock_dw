@@ -2,76 +2,44 @@
 
 ## Layers
 
-```mermaid
-%%{init: {'flowchart': {'curve': 'linear'}}}%%
-flowchart LR
-    subgraph raw["Raw (Parquet, data/raw)"]
-        raw_tickers[sec/company_tickers]
-        raw_prices[tiingo/prices]
-        raw_facts[sec/companyfacts]
-    end
+![Lineage: raw sources → staging → intermediate → datasets → features (MCP server)](docs/lineage.png)
 
-    subgraph staging["Staging (views)"]
-        stg_tickers[stg_sec__company_tickers]
-        stg_prices[stg_tiingo__prices]
-        stg_facts[stg_sec__companyfacts]
-    end
+### Ingestion (`ingestion/`)
+- **Tech:** Python (uv), requests, Parquet. Free data from Tiingo (prices) and SEC EDGAR (filings).
+- **Path:** `data/raw/source=<src>/dataset=<ds>/ingest_date=<date>/<name>_<HHMMSS>.parquet`
+- **Append-only**
+  - Nothing is overwritten; every value we ever received is kept with its `ingested_at`.
+- **Catch-up on every run**
+  - New tickers backfill from 2010; existing ones re-pull the last 7 days to pick up corrections.
+  - Only completed trading days are fetched, and SEC filings are written only if new.
+  - Missed a few days? The next run fills the gap.
 
-    subgraph datasets["Datasets (point-in-time)"]
-        subgraph intermediate["Intermediate (building blocks)"]
-            int_ticker_map[int_ticker_map]
-            int_splits[int_splits]
-            int_sec_facts["int_sec_facts<br/><i>incremental</i>"]
-        end
-        ds_security[ds_security]
-        ds_price_daily["ds_price_daily<br/><i>incremental</i>"]
-        ds_eps_annual["ds_eps_annual<br/><i>incremental</i>"]
-        ds_eps_quarterly["ds_eps_quarterly<br/><i>incremental</i>"]
-    end
+### Transformation (`transformation/`)
+- **Tech:** dbt v2 on DuckDB.
+- **Path:** by dbt target
+  - `dev` → `data/dev_warehouse.duckdb`
+  - `prod` → `data/warehouse.duckdb`
+- **Staging (`stg_`, views)**
+  - One view per raw file: rename, cast types, keep only 10-K/10-Q filings. No joins.
+  - Stamps `about_date` (the day a value describes) and `known_as_of` (the day the world could see it).
+- **Intermediate (`int_`)**
+  - Building blocks, not for users: ticker ↔ CIK map, running split index, every SEC fact once per filing.
+- **Datasets (`ds_`, point-in-time)**
+  - What people read: security master, daily prices, annual and quarterly EPS.
+  - A changed price becomes a new version (`known_as_of` / `known_until`); a restated EPS is a new row from its filing date.
+  - Any query can ask "what did we know on date X?".
+  - Big models are incremental: each run only processes rows ingested since the last one.
 
-    subgraph features["Features (Python, computed on query)"]
-        feature_fns["features/<br/><i>pandas functions</i>"]
-        mcp(["MCP server"])
-    end
-
-    raw_tickers --> stg_tickers
-    raw_prices --> stg_prices
-    raw_facts --> stg_facts
-
-    stg_tickers --> int_ticker_map
-    stg_tickers --> int_splits
-    stg_prices --> int_splits
-    stg_facts --> int_sec_facts
-
-    int_ticker_map --> ds_security
-    int_ticker_map --> ds_price_daily
-    stg_prices --> ds_price_daily
-    int_splits --> ds_price_daily
-    int_splits --> ds_eps_annual
-    int_splits --> ds_eps_quarterly
-    int_sec_facts --> ds_eps_annual
-    int_sec_facts --> ds_eps_quarterly
-
-    ds_security --> feature_fns
-    ds_price_daily --> feature_fns
-    ds_eps_annual --> feature_fns
-    feature_fns --> mcp
-
-    classDef rawNode fill:#eceff1,stroke:#607d8b,color:#263238
-    classDef stgNode fill:#e3f2fd,stroke:#1e88e5,color:#0d47a1
-    classDef intNode fill:#fff8e1,stroke:#f9a825,color:#5d4037
-    classDef dsNode fill:#e8f5e9,stroke:#43a047,color:#1b5e20
-    classDef featNode fill:#f3e5f5,stroke:#8e24aa,color:#4a148c
-
-    class raw_tickers,raw_prices,raw_facts rawNode
-    class stg_tickers,stg_prices,stg_facts stgNode
-    class int_ticker_map,int_splits,int_sec_facts intNode
-    class ds_security,ds_price_daily,ds_eps_annual,ds_eps_quarterly dsNode
-    class feature_fns,mcp featNode
-
-    style raw fill:none,stroke:#607d8b,stroke-width:2px
-    style staging fill:none,stroke:#1e88e5,stroke-width:2px
-    style intermediate fill:none,stroke:#f9a825,stroke-width:2px
-    style datasets fill:none,stroke:#43a047,stroke-width:2px
-    style features fill:none,stroke:#8e24aa,stroke-width:2px
-```
+### Serving (`serving/`)
+- **Tech:** Python, pandas, DuckDB (read-only), MCP server.
+- **Path:**
+  - Reads `data/warehouse.duckdb`
+  - Saves training sets to `data/sandbox.duckdb`
+- **Features as pandas functions**
+  - Written in `serving/features/definitions.py`.
+  - On each request, the engine fills point-in-time SQL with `as_of`, tickers, dates and look-back, then runs the functions.
+  - Nothing is precomputed, so an old `as_of` never sees later corrections.
+- **MCP server for AI agents**
+  - Ask in plain English. Every tool needs `as_of`.
+  - Answers include the SQL that ran and the feature code.
+  - Saved training sets come with a log of how they were made.

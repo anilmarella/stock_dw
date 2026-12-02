@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "stock_dw": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "python",
+        "serving/mcp_server.py"
+      ],
+      "env": {}
+    }
+  }
+}
