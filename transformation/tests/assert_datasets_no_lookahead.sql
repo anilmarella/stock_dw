@@ -5,12 +5,12 @@ WHERE known_as_of < about_date
 
 UNION ALL
 
-SELECT 'ds_eps_annual', security_key, period_end, filed_date
-FROM {{ ref('ds_eps_annual') }}
-WHERE filed_date <= period_end
+SELECT 'ds_earnings (quarter)', security_key, last_quarter_end, known_as_of
+FROM {{ ref('ds_earnings') }}
+WHERE known_as_of <= last_quarter_end
 
 UNION ALL
 
-SELECT 'ds_eps_quarterly', security_key, period_end, filed_date
-FROM {{ ref('ds_eps_quarterly') }}
-WHERE filed_date <= period_end
+SELECT 'ds_earnings (fiscal year)', security_key, last_fiscal_year_end, known_as_of
+FROM {{ ref('ds_earnings') }}
+WHERE known_as_of <= last_fiscal_year_end

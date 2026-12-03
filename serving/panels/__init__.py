@@ -20,10 +20,9 @@ def panel_sql(name):
 
 
 def load(con, name, params):
+    sql = panel_sql(name)
     params = {**params, **{k: pd.Timestamp(params[k]).date() for k in ("as_of", "start", "end")}}
-    df = con.execute(panel_sql(name), params).df().set_index(["ticker", "about_date"]).sort_index()
-    if name == "prices":
-        # growth of $1 with dividends reinvested; a return over n days = today / n days ago - 1
-        df["tr_index"] = (1 + df["total_return"].fillna(0)).groupby(level="ticker").cumprod()
+    params = {k: v for k, v in params.items() if f"${k}" in sql}  # DuckDB rejects unused ones
+    df = con.execute(sql, params).df().set_index(["ticker", "about_date"]).sort_index()
     log.info("loaded %s: %d rows", name, len(df))
     return df

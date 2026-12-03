@@ -19,22 +19,28 @@ def compute(con, names, as_of, tickers=None, start="1900-01-01", end=None):
     tickers = [t.upper() for t in tickers] if tickers else None
     end = end or as_of
 
-    needed = {"prices": 0}  # prices give the grid of trading days
+    # one load per (panel, tickers), with the most history any factor needs from it
+    def key(spec):
+        return spec["panel"], tuple(spec["tickers"] or tickers or ())
+
+    grid = ("prices", tuple(tickers or ()))  # the requested tickers' trading days are the output rows
+    needed = {grid: 0}
     for f in chosen:
-        for panel, days in f.panels.items():
-            needed[panel] = max(needed.get(panel, 0), days)
+        for spec in f.panels.values():
+            needed[key(spec)] = max(needed.get(key(spec), 0), spec["days"])
 
     frames, load_sql = {}, {}
-    for panel, lookback in needed.items():
-        params = {"as_of": pd.Timestamp(as_of).date(), "tickers": tickers, "start": pd.Timestamp(start).date(),
-                  "end": pd.Timestamp(end).date(), "lookback": lookback}
-        frames[panel] = load(con, panel, params)
-        load_sql[panel] = {"sql": panel_sql(panel), "params": {k: str(v) for k, v in params.items()}}
+    for (panel, panel_tickers), lookback in needed.items():
+        params = {"as_of": as_of, "tickers": list(panel_tickers) or None, "start": start, "end": end,
+                  "lookback": lookback}
+        frames[panel, panel_tickers] = load(con, panel, params)
+        pinned = panel_tickers != tuple(tickers or ())
+        label = f"{panel}[{','.join(panel_tickers)}]" if pinned else panel
+        load_sql[label] = {"sql": panel_sql(panel), "params": {k: str(v) for k, v in params.items()}}
 
-    prices = frames["prices"]
-    out = pd.DataFrame(index=prices.index)
+    out = pd.DataFrame(index=frames[grid].index)
     for f in chosen:
-        out[f.name] = f.fn(**{panel: frames[panel] for panel in f.panels})
+        out[f.name] = f.fn(**{arg: frames[key(spec)] for arg, spec in f.panels.items()})
 
     # lookback rows fed the formulas; return only the requested tickers and days
     out = out.reset_index()

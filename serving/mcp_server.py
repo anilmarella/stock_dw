@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 
 import duckdb
-import pandas as pd
 from mcp.server.mcpserver import MCPServer
 
 import engine
@@ -70,12 +69,10 @@ def get_prices(ticker: str, start: str, end: str, as_of: str) -> list[dict]:
     """Daily prices for one ticker from the prices panel, as known on as_of.
     open/high/low/close/volume/dividend_cash are split-adjusted to the share basis on as_of;
     raw_close is the price as printed that day. version_no > 1 means the value was corrected."""
-    ticker = ticker.upper()
-    params = {"as_of": as_of, "tickers": [ticker], "start": start, "end": end, "lookback": 7}  # a week back, so the first day has a return
+    params = {"as_of": as_of, "tickers": [ticker.upper()], "start": start, "end": end, "lookback": 0}
     with connect() as con:
         df = load(con, "prices", params).reset_index()
-    keep = (df["ticker"] == ticker) & (df["about_date"] >= pd.Timestamp(start))
-    return to_rows(df[keep].drop(columns=["ticker", "tr_index"]))
+    return to_rows(df.drop(columns="ticker"))
 
 
 @mcp.tool()

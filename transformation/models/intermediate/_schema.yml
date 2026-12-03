@@ -52,3 +52,43 @@ models:
         data_tests: [not_null]
       - name: frame
       - name: ingested_at
+
+  - name: int_eps_annual
+    description: Annual diluted EPS from every 10-K, including restated values for earlier years.
+    columns:
+      - name: security_key
+      - name: period_start
+      - name: period_end
+        description: Fiscal year end.
+      - name: eps
+        description: As filed, on the share basis at the filing date.
+      - name: form
+      - name: accession_no
+      - name: filed_date
+      - name: cuml_split_factor_as_of_filing
+        description: cuml_split_factor on the filing date, used to move EPS onto a later share basis.
+
+  - name: int_eps_quarterly
+    description: >
+      Quarterly diluted EPS, one row per quarter per distinct value (a restatement adds a row).
+      Q4 is derived as full year minus 9 months when the 10-K doesn't file it.
+    columns:
+      - name: security_key
+        data_tests: [not_null]
+      - name: period_start
+      - name: period_end
+        description: Quarter end. Identifies the quarter.
+        data_tests: [not_null]
+      - name: calendar_quarter
+        description: Calendar quarter, e.g. 2024-Q3, from the middle of the period. Not the company's fiscal quarter.
+      - name: eps
+        description: As filed (or derived), on the share basis at the filing date.
+      - name: is_derived
+        description: True for Q4 computed as full year minus 9 months.
+      - name: form
+      - name: accession_no
+      - name: filed_date
+        description: When this value became known.
+        data_tests: [not_null]
+      - name: cuml_split_factor_as_of_filing
+        description: cuml_split_factor on the filing date, used to move EPS onto a later share basis.

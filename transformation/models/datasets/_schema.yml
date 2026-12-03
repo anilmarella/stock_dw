@@ -37,45 +37,22 @@ models:
       - name: known_until
         description: known_as_of of the next version. Null = still current.
 
-  - name: ds_eps_annual
-    description: Annual diluted EPS from every 10-K, including restated values for earlier years.
-    columns:
-      - name: security_key
-      - name: period_start
-      - name: period_end
-        description: Fiscal year end.
-      - name: eps
-        description: As filed, on the share basis at the filing date.
-      - name: form
-      - name: accession_no
-      - name: filed_date
-      - name: cuml_split_factor_as_of_filing
-        description: cuml_split_factor on the filing date, used to move EPS onto a later share basis.
-
-  - name: ds_eps_quarterly
-    description: >
-      Quarterly diluted EPS, one row per quarter per distinct value (a restatement adds a row).
-      Q4 is derived as full year minus 9 months when the 10-K doesn't file it.
+  - name: ds_earnings
+    description: Earnings known after each filing, one row per security per filing date.
     columns:
       - name: security_key
         data_tests: [not_null]
-      - name: period_start
-      - name: period_end
-        description: Quarter end. Identifies the quarter.
+      - name: known_as_of
+        description: The filing date; these values are known from this day on.
         data_tests: [not_null]
-      - name: calendar_quarter
-        description: Calendar quarter, e.g. 2024-Q3, from the middle of the period. Not the company's fiscal quarter.
-      - name: eps
-        description: As filed (or derived), on the share basis at the filing date.
-      - name: is_derived
-        description: True for Q4 computed as full year minus 9 months.
-      - name: form
-      - name: accession_no
-      - name: filed_date
-        description: When this value became known.
-        data_tests: [not_null]
+      - name: last_quarter_end
+      - name: eps_last_quarter
+      - name: eps_ttm
+        description: Last 4 quarters summed; null if they aren't consecutive.
+      - name: last_fiscal_year_end
+      - name: eps_annual
       - name: cuml_split_factor_as_of_filing
-        description: cuml_split_factor on the filing date, used to move EPS onto a later share basis.
+        description: cuml_split_factor on known_as_of; EPS here is on that share basis.
 
 exposures:
   - name: mcp_factors
@@ -90,4 +67,4 @@ exposures:
     depends_on:
       - ref('ds_security')
       - ref('ds_price_daily')
-      - ref('ds_eps_quarterly')
+      - ref('ds_earnings')

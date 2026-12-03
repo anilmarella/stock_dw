@@ -1,4 +1,4 @@
--- Daily prices as known on $as_of (one version per day), plus SPY for beta.
+-- Daily prices as known on $as_of (one version per day).
 -- Split-adjusted to the share basis on $as_of, so factors never deal with splits.
 WITH known AS (
     SELECT *
@@ -36,7 +36,7 @@ adjusted AS (
     INNER JOIN as_of_basis AS bas ON prc.security_key = bas.security_key
     WHERE
         prc.about_date BETWEEN $start - TO_DAYS($lookback) AND LEAST($as_of, $end)
-        AND ($tickers IS NULL OR sec.ticker IN (SELECT UNNEST($tickers)) OR sec.ticker = 'SPY')
+        AND ($tickers IS NULL OR sec.ticker IN (SELECT UNNEST($tickers)))
 )
 
 SELECT
@@ -48,8 +48,6 @@ SELECT
     close,
     volume,
     dividend_cash,
-    -- daily return with dividends reinvested
-    (close + dividend_cash) / LAG(close) OVER (PARTITION BY ticker ORDER BY about_date) - 1 AS total_return,
     -- the price as printed that day, and which version of it was known on $as_of
     raw_close,
     version_no,
