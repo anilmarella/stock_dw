@@ -22,7 +22,7 @@ Descriptive analytics only. Runs locally. Free data and tools.
 1. `ingestion/`: Python pulls → Parquet in `data/raw/source=<src>/dataset=<ds>/ingest_date=<date>/<name>_<HHMMSS UTC>.parquet`
    - `ingest.py` (entry), `common.py`, `sec.py` (CIKs + fundamentals), `tiingo.py` (prices). One file per source, an exception to the few-files rule.
 2. `transformation/`: dbt v2 (Rust engine, built-in DuckDB adapter) → `data/warehouse.duckdb` (prod) / `data/dev_warehouse.duckdb` (dev)
-3. `serving/`: features (`features/`: `registry`, `loader` + `panels/` (one SQL file per panel), `helpers`, `engine` (compute), `definitions` (the features)) and the MCP server.
+3. `serving/`: `panels/` (one SQL file per panel + `load()`), `factors/` (`registry`, `definitions`: formulas only), `engine.py` (`compute()`: panels → factors → trimmed rows) and `mcp_server.py`. Dependencies go one way: panels know nothing about factors, factors know nothing about SQL.
 
 `data/` is gitignored. One `pyproject.toml` (uv, Python 3.12). `make run_pipeline` = ingest, then `dbt build --select staging intermediate datasets`.
 
@@ -33,9 +33,9 @@ Rule: each layer reads only from the layers before it; no dataset reads another 
   - `int_ticker_map`: every ticker ↔ CIK pair seen.
   - `int_splits`: one row per split with the running `cuml_split_factor`.
   - `int_sec_facts`: every SEC fact, one row per fact per filing (incremental).
-- **datasets** (`ds_`): point-in-time data people and features read. Hedge funds call these datasets (security master, market data, fundamentals). Reads staging + intermediate.
+- **datasets** (`ds_`): point-in-time data people and factors read. Hedge funds call these datasets (security master, market data, fundamentals). Reads staging + intermediate.
   - `ds_security`, `ds_price_daily` (every price version), `ds_eps_annual`, `ds_eps_quarterly`.
-- Features live outside dbt, in Python (see Features).
+- Factors live outside dbt, in Python (see Factors).
 - Rejected: storing derived data (returns, factors) in tables. Precomputed returns use the latest price version, so they're wrong for an earlier `as_of`.
 
 ## Incremental models
@@ -51,31 +51,32 @@ Standard dbt pattern: `is_incremental()` + `ingested_at > (SELECT MAX(ingested_a
 
 ## Adjusted prices
 Never stored. `cuml_split_factor` = running product of split factors (from `int_splits`, on `ds_price_daily`). Split-adjusted close for day d as seen on date A = `close_d * cuml_split_factor_d / cuml_split_factor_A`.
-Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is computed when features load prices. A return over n days = `tr_index / tr_index n days ago - 1`.
+Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is computed when factors load prices. A return over n days = `tr_index / tr_index n days ago - 1`.
 
-## Features (pandas functions, computed on query)
-- **"Factor"/"feature":** a number per stock per day expected to help explain returns (momentum, volatility, value, size).
-- **Goal changed:** the demo is MCP-only, so features are Python, not SQL in the warehouse. The MCP shows the load SQL and each feature's code.
-- **A feature = a pandas function** in `serving/features/definitions.py` (where people add features), registered with `@feature(category=..., description=..., panels=...)`. `panels` maps a panel to the calendar days of history it needs before the first output day, e.g. `{"prices": 7, "eps_annual": 450}`.
+## Factors (pandas functions, computed on query)
+- **Factor:** a number per stock per day expected to help explain returns (momentum, volatility, value, size). ML calls it a "feature"; we use the quant term, alongside panels. Strictly, liquidity (`avg_dollar_volume_21d`) isn't a factor, but the shorthand is common.
+- **Goal changed:** the demo is MCP-only, so factors are Python, not SQL in the warehouse. The MCP shows the load SQL and each factor's code.
+- **A factor = a pandas function** in `serving/factors/definitions.py` (where people add factors), registered with `@factor(category=..., description=..., panels=...)`. `panels` maps a panel to the calendar days of history it needs before the first output day, e.g. `{"prices": 7, "earnings": 7}`.
   - **Panel** = one dataset as known on `as_of`, keyed by (ticker, about_date). Datasets store every version; panels show what was known on one date (quant term: a stocks × days table). Not called datasets or views, to avoid clashing with dbt datasets and SQL views.
   - It receives one panel per argument, already filtered to what was known on `as_of`, indexed by (ticker, about_date), and returns a Series on that index. It never reads the warehouse, so it can't see past `as_of`.
-  - The framework (not the feature) loads data in DuckDB: one SQL file per panel (`features/panels/<panel>.sql`; a new panel = a new file), with the largest lookback any requested feature needs. `prices` also gets `total_return` (SQL, from adjusted prices) and `tr_index` (pandas). SPY is always loaded, for beta.
-  - **Point-in-time is handled by the panels, not the features.** Each panel filters to what was known on `as_of` and split-adjusts to the share basis on `as_of` (prices, volume, dividends, EPS; `cuml_split_factor_as_of` = the latest one known on `as_of`, not the latest loaded row). Features are plain formulas and never touch `cuml_split_factor`. Ratios are unaffected, since the `as_of` factor cancels.
-  - Joining datasets: `latest_known(frame, events, on="filed_date")` = for each day, the latest filing known by then (not by `period_end`), keeping one row per filing (a 10-K repeats past years).
-- **Changing a formula** = a new name (`vol_21d_v2`), since nothing is stored and old answers would silently change.
-- **Features (11):** `ret_1d/21d/63d/252d` (total return), `mom_12_1` (12 months back to 1 month back), `vol_21d/63d` (annualised), `beta_252d` vs SPY (covariance / variance), `drawdown_252d`, `avg_dollar_volume_21d`, `earnings_yield` (latest 10-K EPS on today's share basis / close).
-- **Usage pattern:** training / validation / test = 2–3 calls with different date ranges and `as_of`. `materialize_features` saves a set to `data/sandbox.duckdb`, logged in `_manifest` (features, tickers, as_of, dates), so anyone can see how it was made. Delete the file to discard.
+  - The framework (not the factor) loads data in DuckDB: one SQL file per panel (`serving/panels/<panel>.sql`; a new panel = a new file), with the largest lookback any requested factor needs. `prices` also gets `total_return` (SQL, from adjusted prices) and `tr_index` (pandas). SPY is always loaded, for beta.
+  - **Point-in-time is handled by the panels, not the factors.** Each panel filters to what was known on `as_of` and split-adjusts to the share basis on `as_of` (prices, volume, dividends, EPS; `cuml_split_factor_as_of` = the latest one known on `as_of`, not the latest loaded row). Factors are plain formulas and never touch `cuml_split_factor`. Ratios are unaffected, since the `as_of` factor cancels.
+  - **Panels (2):** `prices` (daily, split-adjusted, `total_return`, `tr_index`, plus `raw_close` / `version_no` / `known_as_of` for `get_prices`) and `earnings` (each trading day gets `eps_ttm` from the latest filing on or before it: the last 4 quarters, each at its latest value filed by then, summed only if consecutive). Both are on the same (ticker, about_date) index, so factors join them with plain arithmetic. The annual-EPS panel was dropped: TTM is fresher and is what P/E uses.
+  - **Readable definitions:** each factor writes its formula inline (groupby / rolling / shift), no helper module, even if a few lines repeat.
+- **Changing a formula** = a new name (`vol_63d_v2`), since nothing is stored and old answers would silently change.
+- **Factors (7), 1–2 popular ones per category:** momentum `mom_12_1` (12 months back to 1 month back), `ret_21d` (short-term reversal); volatility `vol_63d` (annualised), `beta_252d` vs SPY (covariance / variance); value `pe_ratio` (close / TTM EPS, empty if EPS ≤ 0), `earnings_yield` (TTM EPS / close); liquidity `avg_dollar_volume_21d`. Dropped as near-duplicates: `ret_1d/63d/252d`, `vol_21d`, `drawdown_252d`.
+- **Usage pattern:** training / validation / test = 2–3 calls with different date ranges and `as_of`. `materialize_factors` saves a set to `data/sandbox.duckdb`, logged in `_manifest` (factors, tickers, as_of, dates), so anyone can see how it was made. Delete the file to discard.
 - **Sandbox is a separate DuckDB file:** DuckDB allows one writer per file, so writing into the warehouse would block `dbt build`.
 - Rejected:
   - SQL table functions generated by dbt from a Jinja registry: worked, but only useful if people query SQL directly.
-  - Feast: expects precomputed feature tables (wrong for earlier `as_of`) and has no idea of versions (`known_until`).
+  - Feast (a feature store): expects precomputed feature tables (wrong for earlier `as_of`) and has no idea of versions (`known_until`).
   - Ibis (Python → SQL): wordier generated SQL, a new library; pandas is what ML engineers write.
-- **Scale:** pandas holds everything in memory. At thousands of tickers, process tickers in batches (features are per ticker; SPY rides along), or switch to Polars.
+- **Scale:** pandas holds everything in memory. At thousands of tickers, process tickers in batches (factors are per ticker; SPY rides along), or switch to Polars.
 - **Look-back inside the frame** (e.g. `shift(-1)`) isn't blocked. A generic test would compute, cut the last N days, recompute and compare.
 
 ## AI layer (`serving/mcp_server.py`)
 - Local MCP server (official `mcp` Python package). Reads the warehouse read-only, opening DuckDB per call so `dbt build` can still write. Every data tool requires `as_of`. No raw-SQL tool. Results capped at 5000 rows.
-- Tools: `list_securities`, `get_prices` (reads the prices panel: split-adjusted to `as_of`, plus `raw_close`, `version_no`, `known_as_of`, `total_return`), `list_features` (name, description, panels, code), `get_features` (rows + load SQL + feature code), `materialize_features`, `list_materialized`.
+- Tools: `list_securities`, `get_prices` (reads the prices panel: split-adjusted to `as_of`, plus `raw_close`, `version_no`, `known_as_of`, `total_return`), `list_factors` (name, description, panels, code), `get_factors` (rows + load SQL + factor code), `materialize_factors`, `list_materialized`.
 
 ## Decisions and compromises
 - **`security_key` = md5(CIK).** Not FIGI (no source uses it). CIK survives ticker renames. It breaks if a second share class (GOOG + GOOGL) is added, so a `unique` test on `security_key` guards against that.
@@ -99,7 +100,7 @@ Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is comput
   - `calendar_quarter` (e.g. 2024-Q3) from 45 days before `period_end`, so a quarter ending Jan 1 is still Q4. Fiscal quarter isn't derived (each company's fiscal year differs; SEC's labels describe the filing).
 - **Share basis.** EPS is filed on the share basis of its filing date; `cuml_split_factor_as_of_filing` moves it onto any later basis.
 - **Split/dividend known on the ex-date.** Tiingo has no announcement date.
-- **Rolling features need a full window**, e.g. `vol_63d` is null for the first 63 days.
+- **Rolling factors need a full window**, e.g. `vol_63d` is null for the first 63 days.
 - **Tests:** `tests/assert_datasets_no_lookahead.sql` (no price known before its day, no EPS filed on/before its period end), plus unique/not_null in schema files.
 
 ## Known gaps
@@ -116,12 +117,10 @@ Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is comput
 - **Splits:** NVDA (2021, 2024), AAPL (2014, 2020), TSLA, AMZN, GOOGL, AVGO, WMT. Naive adjusted prices show values nobody saw at the time.
 - **EPS restated after a split:** NVDA's fiscal-2021 diluted EPS was first filed as 6.90 (2021-02-26) and later as 1.73 (2022-03-18).
 - **Price correction as of:** AAPL 2026-11-09 volume differs as of 11-10 vs 11-12.
-- **Feature check:** NVDA 2021-03-01: `ret_21d` 0.0606, `ret_252d` 1.0522, `mom_12_1` 0.935, `vol_21d` 0.491, `beta_252d` 1.3485, `drawdown_252d` -0.0971.
+- **Factor check:** NVDA 2021-03-01: `ret_21d` 0.0606, `mom_12_1` 0.935, `vol_63d` 0.384, `beta_252d` 1.3485, `pe_ratio` 80.4.
 - **Different fiscal years:** NVDA's ends in January, AAPL's in September, MSFT's in June.
-- **Full build in ~2 s:** features are computed on query, not at build time.
-- **Earnings yield:** NVDA jumps from 0.85% to 1.26% on 2021-02-26, the day its 10-K was filed.
-- To rebuild with earnings features: P/E with filing delay and restatement (NVDA 2021-02-01: 117.1 → 76.7 → 76.5); TTM vs annual P/E (NVDA 2026-11-13: 20.6 vs 33.2).
+- **Full build in ~2 s:** factors are computed on query, not at build time.
+- **P/E filing delay:** NVDA's quarter ending 2021-01-31 was only filed on 2021-02-26. On 2021-02-01 the P/E known then is 86.7 (TTM EPS 6.11); using that quarter by its period end gives 76.8 (TTM 6.89), which is look-ahead.
 
 ## Open
-1. More earnings features (`eps_ttm`, `pe_ratio`), from `ds_eps_*` (needs an `eps_quarterly` panel).
-2. README.md as the demo walkthrough (layer diagram started).
+1. README.md as the demo walkthrough (layer diagram started).

@@ -78,17 +78,16 @@ models:
         description: cuml_split_factor on the filing date, used to move EPS onto a later share basis.
 
 exposures:
-  - name: mcp_features
-    label: Features (MCP server)
+  - name: mcp_factors
+    label: Factors (MCP server)
     type: application
     maturity: medium
     description: >
-      Pandas feature functions in serving/features, computed on request as of a date
+      Pandas factor functions in serving/factors, computed on request as of a date
       and served to AI agents by serving/mcp_server.py.
     owner:
       name: stock_dw
     depends_on:
       - ref('ds_security')
       - ref('ds_price_daily')
-      - ref('ds_eps_annual')
       - ref('ds_eps_quarterly')

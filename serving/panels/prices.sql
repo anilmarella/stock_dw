@@ -1,5 +1,5 @@
 -- Daily prices as known on $as_of (one version per day), plus SPY for beta.
--- Split-adjusted to the share basis on $as_of, so features never deal with splits.
+-- Split-adjusted to the share basis on $as_of, so factors never deal with splits.
 WITH known AS (
     SELECT *
     FROM datasets.ds_price_daily

@@ -10,8 +10,9 @@ import duckdb
 import pandas as pd
 from mcp.server.mcpserver import MCPServer
 
-import features
-from features.loader import load
+import engine
+import factors
+from panels import load
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(os.getenv("STOCK_DW_DB", ROOT / "data/warehouse.duckdb"))
@@ -24,8 +25,8 @@ mcp = MCPServer(
     instructions=(
         "Point-in-time US stock data (30 stocks + SPY, daily since 2010). "
         "Every tool needs as_of (YYYY-MM-DD) and returns only what was known on that date. "
-        "Use today's date for the latest view. Features are pandas functions; get_features shows "
-        "the SQL that loaded the data and each feature's code. materialize_features saves a result "
+        "Use today's date for the latest view. Factors are pandas functions; get_factors shows "
+        "the SQL that loaded the data and each factor's code. materialize_factors saves a result "
         "as a table in the sandbox database."
     ),
 )
@@ -78,39 +79,39 @@ def get_prices(ticker: str, start: str, end: str, as_of: str) -> list[dict]:
 
 
 @mcp.tool()
-def list_features() -> list[dict]:
-    """Every feature: name, category, description, panels (panel -> days of history needed), code."""
+def list_factors() -> list[dict]:
+    """Every factor: name, category, description, panels (panel -> days of history needed), code."""
     return [
         {"name": f.name, "category": f.category, "description": f.description, "panels": f.panels,
          "code": inspect.getsource(f.fn)}
-        for f in features.REGISTRY.values()
+        for f in factors.REGISTRY.values()
     ]
 
 
 @mcp.tool()
-def get_features(names: list[str], as_of: str, tickers: list[str] | None = None,
+def get_factors(names: list[str], as_of: str, tickers: list[str] | None = None,
                  start: str = "1900-01-01", end: str | None = None) -> dict:
-    """Feature values (one row per ticker and day, one column per feature) as known on as_of.
-    end defaults to as_of. Also returns the SQL that loaded the data and each feature's code."""
+    """Factor values (one row per ticker and day, one column per factor) as known on as_of.
+    end defaults to as_of. Also returns the SQL that loaded the data and each factor's code."""
     with connect() as con:
-        df, load_sql, code = features.compute(con, names, as_of, tickers, start, end)
-    return {"row_count": len(df), "rows": to_rows(df), "load_sql": load_sql, "feature_code": code}
+        df, load_sql, code = engine.compute(con, names, as_of, tickers, start, end)
+    return {"row_count": len(df), "rows": to_rows(df), "load_sql": load_sql, "factor_code": code}
 
 
 @mcp.tool()
-def materialize_features(table: str, names: list[str], as_of: str, tickers: list[str] | None = None,
+def materialize_factors(table: str, names: list[str], as_of: str, tickers: list[str] | None = None,
                          start: str = "1900-01-01", end: str | None = None) -> dict:
-    """Compute features like get_features and save them as a table in the sandbox database
+    """Compute factors like get_factors and save them as a table in the sandbox database
     (replacing a table of the same name). The request is logged in the _manifest table."""
     if not re.fullmatch(r"[a-z_][a-z0-9_]*", table):
         raise ValueError("table must be lowercase letters, digits and _")
     with connect() as con:
-        df, _, _ = features.compute(con, names, as_of, tickers, start, end)
+        df, _, _ = engine.compute(con, names, as_of, tickers, start, end)
     with duckdb.connect(str(SANDBOX)) as sbx:
         sbx.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
         sbx.execute("""
             CREATE TABLE IF NOT EXISTS _manifest (
-                table_name VARCHAR, features VARCHAR[], tickers VARCHAR[], as_of DATE,
+                table_name VARCHAR, factors VARCHAR[], tickers VARCHAR[], as_of DATE,
                 start_date DATE, end_date DATE, row_count BIGINT, created_at TIMESTAMPTZ
             )""")
         sbx.execute("INSERT INTO _manifest VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",

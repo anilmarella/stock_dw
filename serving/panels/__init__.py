@@ -1,15 +1,15 @@
+"""Panels: one dataset as known on as_of, keyed by (ticker, about_date), split-adjusted to as_of.
+
+One SQL file per panel (<name>.sql). Each gets $as_of, $tickers, $start, $end, $lookback.
+"""
 import logging
 from pathlib import Path
 
 import pandas as pd
 
-from .helpers import by_ticker
+log = logging.getLogger("panels")
 
-log = logging.getLogger("features")
-
-# Panels: one dataset as known on as_of, keyed by (ticker, about_date), split-adjusted to as_of.
-# One file per panel in panels/<name>.sql. Each gets $as_of, $tickers, $start, $end, $lookback.
-PANEL_DIR = Path(__file__).parent / "panels"
+PANEL_DIR = Path(__file__).parent
 
 
 def panel_sql(name):
@@ -21,10 +21,9 @@ def panel_sql(name):
 
 def load(con, name, params):
     params = {**params, **{k: pd.Timestamp(params[k]).date() for k in ("as_of", "start", "end")}}
-    df = con.execute(panel_sql(name), params).df()
+    df = con.execute(panel_sql(name), params).df().set_index(["ticker", "about_date"]).sort_index()
     if name == "prices":
-        df = df.set_index(["ticker", "about_date"]).sort_index()
         # growth of $1 with dividends reinvested; a return over n days = today / n days ago - 1
-        df["tr_index"] = by_ticker(1 + df["total_return"].fillna(0)).cumprod()
+        df["tr_index"] = (1 + df["total_return"].fillna(0)).groupby(level="ticker").cumprod()
     log.info("loaded %s: %d rows", name, len(df))
     return df

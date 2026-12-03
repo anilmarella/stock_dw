@@ -1,25 +1,26 @@
+"""compute(): load the panels the factors need, run the factors, trim to the asked-for rows."""
 import inspect
 import logging
 
 import pandas as pd
 
-from .loader import load, panel_sql
-from .registry import REGISTRY
+from factors import REGISTRY
+from panels import load, panel_sql
 
-log = logging.getLogger("features")
+log = logging.getLogger("engine")
 
 
 def compute(con, names, as_of, tickers=None, start="1900-01-01", end=None):
-    """Features as known on as_of, one row per ticker and day. Returns (df, load_sql, code)."""
+    """Factors as known on as_of, one row per ticker and day. Returns (df, load_sql, code)."""
     unknown = set(names) - set(REGISTRY)
     if unknown:
-        raise ValueError(f"unknown features: {sorted(unknown)}. Known: {sorted(REGISTRY)}")
-    feats = [REGISTRY[n] for n in names]
+        raise ValueError(f"unknown factors: {sorted(unknown)}. Known: {sorted(REGISTRY)}")
+    chosen = [REGISTRY[n] for n in names]
     tickers = [t.upper() for t in tickers] if tickers else None
     end = end or as_of
 
     needed = {"prices": 0}  # prices give the grid of trading days
-    for f in feats:
+    for f in chosen:
         for panel, days in f.panels.items():
             needed[panel] = max(needed.get(panel, 0), days)
 
@@ -32,7 +33,7 @@ def compute(con, names, as_of, tickers=None, start="1900-01-01", end=None):
 
     prices = frames["prices"]
     out = pd.DataFrame(index=prices.index)
-    for f in feats:
+    for f in chosen:
         out[f.name] = f.fn(**{panel: frames[panel] for panel in f.panels})
 
     # lookback rows fed the formulas; return only the requested tickers and days
@@ -42,5 +43,5 @@ def compute(con, names, as_of, tickers=None, start="1900-01-01", end=None):
     if tickers:
         keep &= out["ticker"].isin(tickers)
     out = out[keep].reset_index(drop=True)
-    log.info("computed %d features: %d rows", len(feats), len(out))
-    return out, load_sql, {f.name: inspect.getsource(f.fn) for f in feats}
+    log.info("computed %d factors: %d rows", len(chosen), len(out))
+    return out, load_sql, {f.name: inspect.getsource(f.fn) for f in chosen}

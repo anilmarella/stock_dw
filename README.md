@@ -2,7 +2,7 @@
 
 ## Layers
 
-![Lineage: raw sources → staging → intermediate → datasets → features (MCP server)](docs/lineage.png)
+![Lineage: raw sources → staging → intermediate → datasets → factors (MCP server)](docs/lineage.png)
 
 ### Ingestion (`ingestion/`)
 - **Tech:** Python (uv), requests, Parquet. Free data from Tiingo (prices) and SEC EDGAR (filings).
@@ -35,12 +35,12 @@
 - **Path:**
   - Reads `data/warehouse.duckdb`
   - Saves training sets to `data/sandbox.duckdb`
-- **Features as pandas functions**
-  - Written in `serving/features/definitions.py`.
-  - Each feature names the **panels** it needs: one dataset as known on `as_of`, split-adjusted to `as_of` (`serving/features/panels/`).
+- **Factors as pandas functions**
+  - Written in `serving/factors/definitions.py`.
+  - Each factor names the **panels** it needs: one dataset as known on `as_of`, split-adjusted to `as_of` (`serving/panels/`).
   - On each request, the engine fills each panel's SQL with `as_of`, tickers, dates and look-back, then runs the functions.
   - Nothing is precomputed, so an old `as_of` never sees later corrections.
 - **MCP server for AI agents**
   - Ask in plain English. Every tool needs `as_of`.
-  - Answers include the SQL that ran and the feature code.
+  - Answers include the SQL that ran and the factor code.
   - Saved training sets come with a log of how they were made.

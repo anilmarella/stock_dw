@@ -3,7 +3,7 @@ from typing import Callable
 
 
 @dataclass
-class Feature:
+class Factor:
     name: str
     category: str
     description: str
@@ -11,12 +11,12 @@ class Feature:
     fn: Callable
 
 
-REGISTRY: dict[str, Feature] = {}
+REGISTRY: dict[str, Factor] = {}
 
 
-def feature(category, description, panels):
-    """Register a function as a feature. A formula change means a new name (vol_21d_v2)."""
+def factor(category, description, panels):
+    """Register a function as a factor. A formula change means a new name (vol_21d_v2)."""
     def wrap(fn):
-        REGISTRY[fn.__name__] = Feature(fn.__name__, category, description, panels, fn)
+        REGISTRY[fn.__name__] = Factor(fn.__name__, category, description, panels, fn)
         return fn
     return wrap
