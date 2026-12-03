@@ -1,5 +1,5 @@
 -- Annual diluted EPS from every 10-K, including restated values for earlier years.
--- split_index_at_filed lets us move each value onto any later share basis.
+-- cuml_split_factor_as_of_filing lets us move each value onto any later share basis.
 -- Incremental: appends facts ingested since the last run (each filing's fact is stored once upstream).
 {{ config(materialized='incremental', incremental_strategy='append') }}
 
@@ -26,7 +26,7 @@ WITH eps AS (
 
 SELECT
     eps.*,
-    COALESCE(spl.split_index, 1) AS split_index_at_filed
+    COALESCE(spl.cuml_split_factor, 1) AS cuml_split_factor_as_of_filing
 FROM eps
 ASOF LEFT JOIN {{ ref('int_splits') }} AS spl
     ON eps.security_key = spl.security_key AND eps.filed_date >= spl.about_date

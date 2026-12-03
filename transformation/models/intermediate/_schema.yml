@@ -24,7 +24,7 @@ models:
         description: Ex-date.
       - name: split_factor
         description: 2 = 2-for-1.
-      - name: split_index
+      - name: cuml_split_factor
         description: All splits up to and including this one multiplied.
 
   - name: int_sec_facts

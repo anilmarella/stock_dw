@@ -74,15 +74,15 @@ def get_prices(ticker: str, start: str, end: str, as_of: str) -> list[dict]:
             WHERE sec.ticker = UPPER(?) AND prc.about_date <= CAST(? AS DATE) AND prc.known_as_of <= CAST(? AS DATE)
                 AND (prc.known_until IS NULL OR prc.known_until > CAST(? AS DATE))
         ),
-        asof_index AS (
-            SELECT split_index FROM px ORDER BY about_date DESC LIMIT 1
+        as_of_basis AS (
+            SELECT cuml_split_factor AS cuml_split_factor_as_of FROM px ORDER BY about_date DESC LIMIT 1
         )
         SELECT
             px.about_date, px.open, px.high, px.low, px.close, px.volume,
             px.dividend_cash, px.split_factor,
-            px.close * px.split_index / asof_index.split_index AS adj_close,
+            px.close * px.cuml_split_factor / as_of_basis.cuml_split_factor_as_of AS adj_close,
             px.version_no, px.known_as_of
-        FROM px, asof_index
+        FROM px, as_of_basis
         WHERE px.about_date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
         ORDER BY px.about_date
         """,

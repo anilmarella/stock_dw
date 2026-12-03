@@ -4,6 +4,7 @@ A feature is a function decorated with @feature(category, description, inputs).
 - inputs: dataset -> calendar days of history needed before the first output day ("prices", "eps_annual").
 - Each argument is named after an input and gets a dataframe holding only what was known on as_of,
   indexed by (ticker, about_date). Return a Series on the same index.
+- Prices and EPS are already split-adjusted to the share basis on as_of, so formulas ignore splits.
 - Join datasets with latest_known (by filing date, never period end).
 - Changing a formula means a new name (vol_21d_v2).
 """
@@ -79,6 +80,4 @@ def avg_dollar_volume_21d(prices):
 @feature("valuation", "Latest annual EPS (last 10-K filed by that day) / close.", {"prices": 7, "eps_annual": 450})
 def earnings_yield(prices, eps_annual):
     eps = latest_known(prices, eps_annual)
-    # put EPS on the day's share basis, so a split after the 10-K doesn't distort it
-    eps_today = eps["eps"] * eps["split_index_at_filed"] / prices["split_index"]
-    return eps_today / prices["close"]
+    return eps["eps"] / prices["close"]

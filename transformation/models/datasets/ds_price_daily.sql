@@ -1,9 +1,9 @@
 -- Unadjusted daily prices, every version. A new version only when values change between ingests.
 -- As of date A: known_as_of <= A AND (known_until IS NULL OR known_until > A).
--- Split-adjusted close as seen on date A: close * split_index / split_index on A.
+-- Split-adjusted close as seen on date A: close * cuml_split_factor / cuml_split_factor on A.
 -- Incremental: reads rows ingested since the last run. For each day they touch, the stored current version
 -- is reloaded, new versions are added after it, and its known_until is closed (delete + insert).
--- A split that arrives late or is corrected changes past split_index: run with --full-refresh.
+-- A split that arrives late or is corrected changes past cuml_split_factor: run with --full-refresh.
 {{ config(
     materialized='incremental',
     incremental_strategy='delete+insert',
@@ -94,7 +94,7 @@ SELECT
     dtd.volume,
     dtd.dividend_cash,
     dtd.split_factor,
-    COALESCE(spl.split_index, 1) AS split_index,
+    COALESCE(spl.cuml_split_factor, 1) AS cuml_split_factor,
     dtd.version_no,
     dtd.ingested_at,
     dtd.known_as_of,

@@ -1,7 +1,7 @@
 -- Quarterly diluted EPS. One row per quarter per distinct value; a restatement adds a row.
 -- A quarter is identified by period_end (period_start can drift by a day between filings).
 -- Q4 is often not filed on its own, so when a 10-K leaves it out: Q4 = full year - first 9 months.
--- eps_base = EPS x split_index at filing, so values filed before and after a split compare.
+-- eps_base = EPS x cuml_split_factor at filing, so values filed before and after a split compare.
 -- Incremental: facts ingested since the last run are compared with the latest stored value
 -- of their quarter; only new values (restatements, new quarters) are appended.
 {{ config(materialized='incremental', incremental_strategy='append') }}
@@ -16,8 +16,8 @@ WITH facts AS (
         fnd.accession_no,
         fnd.filed_date,
         fnd.ingested_at,
-        COALESCE(spl.split_index, 1) AS split_index_at_filed,
-        fnd.fact_value * COALESCE(spl.split_index, 1) AS eps_base
+        COALESCE(spl.cuml_split_factor, 1) AS cuml_split_factor_as_of_filing,
+        fnd.fact_value * COALESCE(spl.cuml_split_factor, 1) AS eps_base
     FROM {{ ref('int_sec_facts') }} AS fnd
     ASOF LEFT JOIN {{ ref('int_splits') }} AS spl
         ON fnd.security_key = spl.security_key AND fnd.filed_date >= spl.about_date
@@ -41,8 +41,8 @@ new_facts AS (
             filed_date,
             is_derived,
             accession_no,
-            eps * split_index_at_filed AS eps_base,
-            CASE WHEN is_derived THEN 0.01 ELSE 0.005 END * split_index_at_filed AS rounding_base,
+            eps * cuml_split_factor_as_of_filing AS eps_base,
+            CASE WHEN is_derived THEN 0.01 ELSE 0.005 END * cuml_split_factor_as_of_filing AS rounding_base,
             TRUE AS is_seed
         FROM {{ this }}
         QUALIFY ROW_NUMBER() OVER (
@@ -102,7 +102,7 @@ derived_q4 AS (
         ann.form,
         ann.accession_no,
         ann.filed_date,
-        ann.split_index_at_filed,
+        ann.cuml_split_factor_as_of_filing,
         ann.ingested_at,
         ann.eps_base - ytd.eps_base AS eps_base,
         TRUE AS is_derived
@@ -143,7 +143,7 @@ sightings AS (
     SELECT
         *,
         -- Filed values are rounded to the cent; a derived one combines two rounded values.
-        CASE WHEN is_derived THEN 0.01 ELSE 0.005 END * split_index_at_filed AS rounding_base,
+        CASE WHEN is_derived THEN 0.01 ELSE 0.005 END * cuml_split_factor_as_of_filing AS rounding_base,
         FALSE AS is_seed
     FROM (
         SELECT * FROM reported
@@ -183,11 +183,11 @@ SELECT
     period_end,
     -- From the middle of the period: a quarter ending on Jan 1 still counts as Q4.
     YEAR(period_end - INTERVAL 45 DAY) || '-Q' || QUARTER(period_end - INTERVAL 45 DAY) AS calendar_quarter,
-    ROUND(eps_base / split_index_at_filed, 6) AS eps,
+    ROUND(eps_base / cuml_split_factor_as_of_filing, 6) AS eps,
     is_derived,
     form,
     accession_no,
     filed_date,
-    split_index_at_filed,
+    cuml_split_factor_as_of_filing,
     ingested_at
 FROM versions

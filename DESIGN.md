@@ -31,7 +31,7 @@ Rule: each layer reads only from the layers before it; no dataset reads another 
 - **staging** (views): 1:1 with raw. Renames, casts types, filters to 10-K/10-Q (+ amendments). No joins.
 - **intermediate** (`int_`): building blocks, not for users. Reads staging only.
   - `int_ticker_map`: every ticker ↔ CIK pair seen.
-  - `int_splits`: one row per split with the running `split_index`.
+  - `int_splits`: one row per split with the running `cuml_split_factor`.
   - `int_sec_facts`: every SEC fact, one row per fact per filing (incremental).
 - **datasets** (`ds_`): point-in-time data people and features read. Hedge funds call these datasets (security master, market data, fundamentals). Reads staging + intermediate.
   - `ds_security`, `ds_price_daily` (every price version), `ds_eps_annual`, `ds_eps_quarterly`.
@@ -46,11 +46,11 @@ Standard dbt pattern: `is_incremental()` + `ingested_at > (SELECT MAX(ingested_a
 - `ds_eps_quarterly`: append. New facts are compared with the latest stored value of their quarter; only new quarters, restatements and derived Q4s are added.
 - `int_ticker_map`, `int_splits`, `ds_security`: full rebuild (tiny).
 - A schema change (new column) on an incremental model needs one `--full-refresh`.
-- A split that arrives late or is corrected changes past `split_index`: `ds_price_daily --full-refresh`.
+- A split that arrives late or is corrected changes past `cuml_split_factor`: `ds_price_daily --full-refresh`.
 - Verified on scratch copies: rolling back recent ingests and running incremental gives identical tables.
 
 ## Adjusted prices
-Never stored. `split_index` = running product of split factors (from `int_splits`, on `ds_price_daily`). Split-adjusted close for day d as seen on date A = `close_d * split_index_d / split_index_A`.
+Never stored. `cuml_split_factor` = running product of split factors (from `int_splits`, on `ds_price_daily`). Split-adjusted close for day d as seen on date A = `close_d * cuml_split_factor_d / cuml_split_factor_A`.
 Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is computed when features load prices. A return over n days = `tr_index / tr_index n days ago - 1`.
 
 ## Features (pandas functions, computed on query)
@@ -58,7 +58,8 @@ Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is comput
 - **Goal changed:** the demo is MCP-only, so features are Python, not SQL in the warehouse. The MCP shows the load SQL and each feature's code.
 - **A feature = a pandas function** in `serving/features/definitions.py` (where people add features), registered with `@feature(category, description, inputs)`. `inputs` maps a dataset to the calendar days of history it needs before the first output day, e.g. `{"prices": 7, "eps_annual": 450}`.
   - It receives one dataframe per input, already filtered to what was known on `as_of`, indexed by (ticker, about_date), and returns a Series on that index. It never reads the warehouse, so it can't see past `as_of`.
-  - The framework (not the feature) loads data in DuckDB: one point-in-time SQL file per input (`features/sql/<input>.sql`; a new dataset = a new file), with the largest lookback any requested feature needs. `prices` also gets `total_return` (SQL) and `tr_index` (pandas). SPY is always loaded, for beta.
+  - The framework (not the feature) loads data in DuckDB: one point-in-time SQL file per input (`features/sql/<input>.sql`; a new dataset = a new file), with the largest lookback any requested feature needs. `prices` also gets `total_return` (SQL, from adjusted prices) and `tr_index` (pandas). SPY is always loaded, for beta.
+  - **Point-in-time is handled by the loaders, not the features.** Each loader filters to what was known on `as_of` and split-adjusts to the share basis on `as_of` (prices, volume, dividends, EPS; `cuml_split_factor_as_of` = the latest one known on `as_of`, not the latest loaded row). Features are plain formulas and never touch `cuml_split_factor`. Ratios are unaffected, since the `as_of` factor cancels.
   - Joining datasets: `latest_known(frame, events, on="filed_date")` = for each day, the latest filing known by then (not by `period_end`), keeping one row per filing (a 10-K repeats past years).
 - **Changing a formula** = a new name (`vol_21d_v2`), since nothing is stored and old answers would silently change.
 - **Features (11):** `ret_1d/21d/63d/252d` (total return), `mom_12_1` (12 months back to 1 month back), `vol_21d/63d` (annualised), `beta_252d` vs SPY (covariance / variance), `drawdown_252d`, `avg_dollar_volume_21d`, `earnings_yield` (latest 10-K EPS on today's share basis / close).
@@ -95,7 +96,7 @@ Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is comput
   - Q4 = full year − 9 months, only from that year's own 10-K and only if Q4 wasn't filed (AAPL's Jan 2010 10-K/A gave a bogus 4.61). `is_derived` flags it, as point-in-time vendors do.
   - EPS doesn't add up exactly across quarters, so a derived Q4 can be a few cents off.
   - `calendar_quarter` (e.g. 2024-Q3) from 45 days before `period_end`, so a quarter ending Jan 1 is still Q4. Fiscal quarter isn't derived (each company's fiscal year differs; SEC's labels describe the filing).
-- **Share basis.** EPS is filed on the share basis of its filing date; `split_index_at_filed` moves it onto any later basis.
+- **Share basis.** EPS is filed on the share basis of its filing date; `cuml_split_factor_as_of_filing` moves it onto any later basis.
 - **Split/dividend known on the ex-date.** Tiingo has no announcement date.
 - **Rolling features need a full window**, e.g. `vol_63d` is null for the first 63 days.
 - **Tests:** `tests/assert_datasets_no_lookahead.sql` (no price known before its day, no EPS filed on/before its period end), plus unique/not_null in schema files.
@@ -104,7 +105,7 @@ Dividend-adjusted: `tr_index` (growth of $1 with dividends reinvested) is comput
 - **Survivorship bias:** the list is today's big companies.
 - **Real price corrections** are rare (only volume revisions seen so far).
 - **Multi-class companies:** V has no plain diluted EPS (per class). GOOGL and META have no single cover-page share count. MA's share counts are sparse.
-- **Split corrections aren't versioned:** `split_index` uses the latest split factors for every price version.
+- **Split corrections aren't versioned:** `cuml_split_factor` uses the latest split factors for every price version.
 - **PFE's Viatris spin-off (2020-11-17)** comes from Tiingo as a 1.054 split, so EPS gets moved by it as if shares changed.
 - **Tagging errors in SEC data are kept as filed.** AMZN's 2012 10-K swaps 2011 and 2012 quarterly EPS; the next filing fixes it.
 - **Gaps in quarterly EPS:** TSLA 2012–2016 and GOOGL 2015 (Alphabet change).

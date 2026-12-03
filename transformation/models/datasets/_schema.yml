@@ -26,8 +26,8 @@ models:
       - name: volume
       - name: dividend_cash
       - name: split_factor
-      - name: split_index
-        description: All splits up to this day multiplied. Split-adjusted close as seen on A = close * split_index / split_index on A.
+      - name: cuml_split_factor
+        description: All splits up to this day multiplied. Split-adjusted close as seen on A = close * cuml_split_factor / cuml_split_factor on A.
       - name: version_no
         description: 1 = first seen. Higher = later correction.
       - name: ingested_at
@@ -49,8 +49,8 @@ models:
       - name: form
       - name: accession_no
       - name: filed_date
-      - name: split_index_at_filed
-        description: split_index on the filing date, used to move EPS onto a later share basis.
+      - name: cuml_split_factor_as_of_filing
+        description: cuml_split_factor on the filing date, used to move EPS onto a later share basis.
 
   - name: ds_eps_quarterly
     description: >
@@ -74,8 +74,8 @@ models:
       - name: filed_date
         description: When this value became known.
         data_tests: [not_null]
-      - name: split_index_at_filed
-        description: split_index on the filing date, used to move EPS onto a later share basis.
+      - name: cuml_split_factor_as_of_filing
+        description: cuml_split_factor on the filing date, used to move EPS onto a later share basis.
 
 exposures:
   - name: mcp_features
