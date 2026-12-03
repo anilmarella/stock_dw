@@ -3,7 +3,7 @@ import logging
 
 import pandas as pd
 
-from .inputs import input_sql, load
+from .loader import load, panel_sql
 from .registry import REGISTRY
 
 log = logging.getLogger("features")
@@ -20,20 +20,20 @@ def compute(con, names, as_of, tickers=None, start="1900-01-01", end=None):
 
     needed = {"prices": 0}  # prices give the grid of trading days
     for f in feats:
-        for inp, days in f.inputs.items():
-            needed[inp] = max(needed.get(inp, 0), days)
+        for panel, days in f.panels.items():
+            needed[panel] = max(needed.get(panel, 0), days)
 
     frames, load_sql = {}, {}
-    for inp, lookback in needed.items():
+    for panel, lookback in needed.items():
         params = {"as_of": pd.Timestamp(as_of).date(), "tickers": tickers, "start": pd.Timestamp(start).date(),
                   "end": pd.Timestamp(end).date(), "lookback": lookback}
-        frames[inp] = load(con, inp, params)
-        load_sql[inp] = {"sql": input_sql(inp), "params": {k: str(v) for k, v in params.items()}}
+        frames[panel] = load(con, panel, params)
+        load_sql[panel] = {"sql": panel_sql(panel), "params": {k: str(v) for k, v in params.items()}}
 
     prices = frames["prices"]
     out = pd.DataFrame(index=prices.index)
     for f in feats:
-        out[f.name] = f.fn(**{inp: frames[inp] for inp in f.inputs})
+        out[f.name] = f.fn(**{panel: frames[panel] for panel in f.panels})
 
     # lookback rows fed the formulas; return only the requested tickers and days
     out = out.reset_index()

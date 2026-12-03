@@ -7,9 +7,11 @@ import re
 from pathlib import Path
 
 import duckdb
+import pandas as pd
 from mcp.server.mcpserver import MCPServer
 
 import features
+from features.loader import load
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(os.getenv("STOCK_DW_DB", ROOT / "data/warehouse.duckdb"))
@@ -64,37 +66,22 @@ def list_securities(as_of: str) -> list[dict]:
 
 @mcp.tool()
 def get_prices(ticker: str, start: str, end: str, as_of: str) -> list[dict]:
-    """Daily prices for one ticker. adj_close is split-adjusted as someone on as_of would have seen it."""
-    return query(
-        """
-        WITH px AS (
-            SELECT prc.*
-            FROM datasets.ds_price_daily AS prc
-            INNER JOIN datasets.ds_security AS sec ON prc.security_key = sec.security_key
-            WHERE sec.ticker = UPPER(?) AND prc.about_date <= CAST(? AS DATE) AND prc.known_as_of <= CAST(? AS DATE)
-                AND (prc.known_until IS NULL OR prc.known_until > CAST(? AS DATE))
-        ),
-        as_of_basis AS (
-            SELECT cuml_split_factor AS cuml_split_factor_as_of FROM px ORDER BY about_date DESC LIMIT 1
-        )
-        SELECT
-            px.about_date, px.open, px.high, px.low, px.close, px.volume,
-            px.dividend_cash, px.split_factor,
-            px.close * px.cuml_split_factor / as_of_basis.cuml_split_factor_as_of AS adj_close,
-            px.version_no, px.known_as_of
-        FROM px, as_of_basis
-        WHERE px.about_date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
-        ORDER BY px.about_date
-        """,
-        [ticker, as_of, as_of, as_of, start, end],
-    )
+    """Daily prices for one ticker from the prices panel, as known on as_of.
+    open/high/low/close/volume/dividend_cash are split-adjusted to the share basis on as_of;
+    raw_close is the price as printed that day. version_no > 1 means the value was corrected."""
+    ticker = ticker.upper()
+    params = {"as_of": as_of, "tickers": [ticker], "start": start, "end": end, "lookback": 7}  # a week back, so the first day has a return
+    with connect() as con:
+        df = load(con, "prices", params).reset_index()
+    keep = (df["ticker"] == ticker) & (df["about_date"] >= pd.Timestamp(start))
+    return to_rows(df[keep].drop(columns=["ticker", "tr_index"]))
 
 
 @mcp.tool()
 def list_features() -> list[dict]:
-    """Every feature: name, category, description, inputs (dataset -> days of history needed), code."""
+    """Every feature: name, category, description, panels (panel -> days of history needed), code."""
     return [
-        {"name": f.name, "category": f.category, "description": f.description, "inputs": f.inputs,
+        {"name": f.name, "category": f.category, "description": f.description, "panels": f.panels,
          "code": inspect.getsource(f.fn)}
         for f in features.REGISTRY.values()
     ]

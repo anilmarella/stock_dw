@@ -27,7 +27,10 @@ adjusted AS (
         prc.low * adj_factor AS low,
         prc.close * adj_factor AS close,
         prc.volume / adj_factor AS volume,
-        prc.dividend_cash * adj_factor AS dividend_cash
+        prc.dividend_cash * adj_factor AS dividend_cash,
+        prc.close AS raw_close,
+        prc.version_no,
+        prc.known_as_of
     FROM known AS prc
     INNER JOIN datasets.ds_security AS sec ON prc.security_key = sec.security_key
     INNER JOIN as_of_basis AS bas ON prc.security_key = bas.security_key
@@ -46,5 +49,9 @@ SELECT
     volume,
     dividend_cash,
     -- daily return with dividends reinvested
-    (close + dividend_cash) / LAG(close) OVER (PARTITION BY ticker ORDER BY about_date) - 1 AS total_return
+    (close + dividend_cash) / LAG(close) OVER (PARTITION BY ticker ORDER BY about_date) - 1 AS total_return,
+    -- the price as printed that day, and which version of it was known on $as_of
+    raw_close,
+    version_no,
+    known_as_of
 FROM adjusted

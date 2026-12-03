@@ -1,11 +1,12 @@
 """Feature definitions: add new features here.
 
-A feature is a function decorated with @feature(category, description, inputs).
-- inputs: dataset -> calendar days of history needed before the first output day ("prices", "eps_annual").
-- Each argument is named after an input and gets a dataframe holding only what was known on as_of,
+A feature is a function decorated with @feature(category=..., description=..., panels=...).
+- panels: panel name -> calendar days of history needed before the first output day ("prices", "eps_annual").
+  A panel is one dataset as known on as_of (panels/<name>.sql).
+- Each argument is named after a panel and gets a dataframe holding only what was known on as_of,
   indexed by (ticker, about_date). Return a Series on the same index.
 - Prices and EPS are already split-adjusted to the share basis on as_of, so formulas ignore splits.
-- Join datasets with latest_known (by filing date, never period end).
+- Join panels with latest_known (by filing date, never period end).
 - Changing a formula means a new name (vol_21d_v2).
 """
 import numpy as np
@@ -17,42 +18,74 @@ from .registry import feature
 
 # ---------- price ----------
 
-@feature("price", "Daily total return (dividends included).", {"prices": 7})
+@feature(
+    category="price",
+    description="Daily total return (dividends included).",
+    panels={"prices": 7},
+)
 def ret_1d(prices):
     return prices["total_return"]
 
 
-@feature("price", "1-month total return (21 trading days).", {"prices": 40})
+@feature(
+    category="price",
+    description="1-month total return (21 trading days).",
+    panels={"prices": 40},
+)
 def ret_21d(prices):
     return period_return(prices, 21)
 
 
-@feature("price", "3-month total return.", {"prices": 100})
+@feature(
+    category="price",
+    description="3-month total return.",
+    panels={"prices": 100},
+)
 def ret_63d(prices):
     return period_return(prices, 63)
 
 
-@feature("price", "12-month total return.", {"prices": 380})
+@feature(
+    category="price",
+    description="12-month total return.",
+    panels={"prices": 380},
+)
 def ret_252d(prices):
     return period_return(prices, 252)
 
 
-@feature("price", "Return from 12 months ago to 1 month ago (momentum).", {"prices": 380})
+@feature(
+    category="price",
+    description="Return from 12 months ago to 1 month ago (momentum).",
+    panels={"prices": 380},
+)
 def mom_12_1(prices):
     return period_return(prices, 252, skip=21)
 
 
-@feature("price", "Annualised volatility of daily returns, 1 month.", {"prices": 40})
+@feature(
+    category="price",
+    description="Annualised volatility of daily returns, 1 month.",
+    panels={"prices": 40},
+)
 def vol_21d(prices):
     return rolling(prices["total_return"], 21, "std") * np.sqrt(252)
 
 
-@feature("price", "Annualised volatility of daily returns, 3 months.", {"prices": 100})
+@feature(
+    category="price",
+    description="Annualised volatility of daily returns, 3 months.",
+    panels={"prices": 100},
+)
 def vol_63d(prices):
     return rolling(prices["total_return"], 63, "std") * np.sqrt(252)
 
 
-@feature("price", "How much the stock moves when SPY moves 1%, over 1 year.", {"prices": 380})
+@feature(
+    category="price",
+    description="How much the stock moves when SPY moves 1%, over 1 year.",
+    panels={"prices": 380},
+)
 def beta_252d(prices):
     ret = prices["total_return"]
     spy = ret.xs("SPY", level="ticker")
@@ -65,19 +98,31 @@ def beta_252d(prices):
     return cov / var
 
 
-@feature("price", "Drop from the 1-year high, dividends included.", {"prices": 380})
+@feature(
+    category="price",
+    description="Drop from the 1-year high, dividends included.",
+    panels={"prices": 380},
+)
 def drawdown_252d(prices):
     return prices["tr_index"] / rolling(prices["tr_index"], 252, "max") - 1
 
 
-@feature("price", "Average dollars traded per day over 1 month (liquidity).", {"prices": 40})
+@feature(
+    category="price",
+    description="Average dollars traded per day over 1 month (liquidity).",
+    panels={"prices": 40},
+)
 def avg_dollar_volume_21d(prices):
     return rolling(prices["close"] * prices["volume"], 21, "mean")
 
 
 # ---------- valuation ----------
 
-@feature("valuation", "Latest annual EPS (last 10-K filed by that day) / close.", {"prices": 7, "eps_annual": 450})
+@feature(
+    category="valuation",
+    description="Latest annual EPS (last 10-K filed by that day) / close.",
+    panels={"prices": 7, "eps_annual": 450},
+)
 def earnings_yield(prices, eps_annual):
     eps = latest_known(prices, eps_annual)
     return eps["eps"] / prices["close"]

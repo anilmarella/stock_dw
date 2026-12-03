@@ -1,13 +1,13 @@
 """Features as plain pandas functions, computed on request as of a date.
 
-A feature gets dataframes that hold only what was known on as_of, indexed by (ticker, about_date),
+A feature gets panels: dataframes that hold only what was known on as_of, indexed by (ticker, about_date),
 and returns a Series on the same index. It never reads the warehouse itself, so it can't see the future.
 
 registry.py  @feature decorator and REGISTRY
-inputs.py    loads sql/<input>.sql (point-in-time, one file per dataset)
+loader.py    loads panels/<panel>.sql (one dataset as known on as_of, one file per panel)
 helpers.py   building blocks for feature formulas
 definitions.py  the features (where people add new ones)
-engine.py    compute(): load inputs, run features, trim to the asked-for rows
+engine.py    compute(): load panels, run features, trim to the asked-for rows
 """
 from . import definitions  # noqa: F401  (importing registers the features)
 from .engine import compute
