@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from dataclasses import asdict
 from pathlib import Path
 
 import duckdb
@@ -71,39 +72,48 @@ def get_prices(ticker: str, start: str, end: str, as_of: str) -> list[dict]:
     raw_close is the price as printed that day. version_no > 1 means the value was corrected."""
     params = {"as_of": as_of, "tickers": [ticker.upper()], "start": start, "end": end, "lookback": 0}
     with connect() as con:
-        df = load(con, "prices", params).reset_index()
+        df = load(con, "prices", params)
     return to_rows(df.drop(columns="ticker"))
 
 
 @mcp.tool()
 def list_factors() -> list[dict]:
-    """Every factor: name, category, description, panels (panel -> days of history needed), code."""
+    """Every factor: name, category, description, grain, output columns and types, inputs
+    (panel or factor, days of history needed), code."""
     return [
-        {"name": f.name, "category": f.category, "description": f.description, "panels": f.panels,
+        {"name": f.name, "category": f.category, "description": f.description, "grain": f.grain,
+         "columns": {c: str(col.dtype) for c, col in f.schema.to_schema().columns.items()},
+         "inputs": [{"type": type(i).__name__, **asdict(i)} for i in f.inputs],
          "code": inspect.getsource(f.fn)}
         for f in factors.REGISTRY.values()
     ]
 
 
 @mcp.tool()
-def get_factors(names: list[str], as_of: str, tickers: list[str] | None = None,
-                 start: str = "1900-01-01", end: str | None = None) -> dict:
-    """Factor values (one row per ticker and day, one column per factor) as known on as_of.
-    end defaults to as_of. Also returns the SQL that loaded the data and each factor's code."""
+def get_factors(factor_names: list[str], as_of: str, tickers: list[str] | None = None,
+                start: str = "1900-01-01", end: str | None = None) -> dict:
+    """Factor values as known on as_of, one column per factor. end defaults to as_of.
+    Factors with different grains (per ticker and day vs per day) come back as separate tables.
+    Also returns the SQL that loaded the data and the code of every factor that ran."""
     with connect() as con:
-        df, load_sql, code = engine.compute(con, names, as_of, tickers, start, end)
-    return {"row_count": len(df), "rows": to_rows(df), "load_sql": load_sql, "factor_code": code}
+        result, load_sql, code = engine.compute(con, factor_names, as_of, tickers, start, end)
+    if isinstance(result, dict):
+        tables = {n: {"row_count": len(df), "rows": to_rows(df)} for n, df in result.items()}
+        return {"tables": tables, "load_sql": load_sql, "factor_code": code}
+    return {"row_count": len(result), "rows": to_rows(result), "load_sql": load_sql, "factor_code": code}
 
 
 @mcp.tool()
-def materialize_factors(table: str, names: list[str], as_of: str, tickers: list[str] | None = None,
-                         start: str = "1900-01-01", end: str | None = None) -> dict:
+def materialize_factors(table: str, factor_names: list[str], as_of: str, tickers: list[str] | None = None,
+                        start: str = "1900-01-01", end: str | None = None) -> dict:
     """Compute factors like get_factors and save them as a table in the sandbox database
-    (replacing a table of the same name). The request is logged in the _manifest table."""
+    (replacing a table of the same name). All factors must share a grain. The request is logged in _manifest."""
     if not re.fullmatch(r"[a-z_][a-z0-9_]*", table):
         raise ValueError("table must be lowercase letters, digits and _")
     with connect() as con:
-        df, _, _ = engine.compute(con, names, as_of, tickers, start, end)
+        df, _, _ = engine.compute(con, factor_names, as_of, tickers, start, end)
+    if isinstance(df, dict):
+        raise ValueError("factors have different grains; materialize them in separate tables")
     with duckdb.connect(str(SANDBOX)) as sbx:
         sbx.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
         sbx.execute("""
@@ -112,7 +122,7 @@ def materialize_factors(table: str, names: list[str], as_of: str, tickers: list[
                 start_date DATE, end_date DATE, row_count BIGINT, created_at TIMESTAMPTZ
             )""")
         sbx.execute("INSERT INTO _manifest VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",
-                    [table, names, tickers, as_of, start, end or as_of, len(df)])
+                    [table, factor_names, tickers, as_of, start, end or as_of, len(df)])
     log.info("saved %s: %d rows to %s", table, len(df), SANDBOX)
     return {"table": table, "row_count": len(df), "database": str(SANDBOX)}
 
