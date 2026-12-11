@@ -27,32 +27,32 @@ flowchart TB
     end
 
     subgraph SRV["<b>Serving</b> · Python, pandas, pandera"]
-        direction LR
-        PAN["<div style='white-space:nowrap'><b>Panels</b> (snapshot as of a date)</div><div style='text-align:left;white-space:nowrap'>• only what was known<br/>• split-adjusted to as_of</div>"]
-        FAC["<div style='white-space:nowrap'><b>Factors</b> (formulas)</div><div style='text-align:left;white-space:nowrap'>• independent functions<br/>• typed input / output</div>"]
-        ENG["<div style='white-space:nowrap'><b>Engine</b> (orchestrate)</div><div style='text-align:left;white-space:nowrap'>• loads panels once<br/>• runs factors in order<br/>• nothing precomputed</div>"]
-        PAN --> FAC --> ENG
+        direction TB
+        MCP["<div style='white-space:nowrap'><b>MCP server</b> (entry point for AI agents)</div><table style='white-space:nowrap;border-collapse:collapse'><tr><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>tool</th><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>input</th><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>output</th></tr><tr><td style='text-align:left;padding:2px 10px'>list_securities</td><td style='text-align:left;padding:2px 10px'>as_of</td><td style='text-align:left;padding:2px 10px'>tickers with data</td></tr><tr><td style='text-align:left;padding:2px 10px'>get_prices</td><td style='text-align:left;padding:2px 10px'>ticker, dates, as_of</td><td style='text-align:left;padding:2px 10px'>daily prices</td></tr><tr><td style='text-align:left;padding:2px 10px'>list_factors</td><td style='text-align:left;padding:2px 10px'>—</td><td style='text-align:left;padding:2px 10px'>formulas, inputs, schemas</td></tr><tr><td style='text-align:left;padding:2px 10px'>get_factors</td><td style='text-align:left;padding:2px 10px'>factors, tickers, dates, as_of</td><td style='text-align:left;padding:2px 10px'>values + SQL + code</td></tr><tr><td style='text-align:left;padding:2px 10px'>materialize_factors</td><td style='text-align:left;padding:2px 10px'>same + table name</td><td style='text-align:left;padding:2px 10px'>saved training set</td></tr><tr><td style='text-align:left;padding:2px 10px'>list_materialized</td><td style='text-align:left;padding:2px 10px'>—</td><td style='text-align:left;padding:2px 10px'>saved sets + recipes</td></tr></table>"]
+
+        subgraph ENG["<b>Engine</b> · runs per request, on the fly, nothing precomputed"]
+            direction LR
+            PAN["<div style='white-space:nowrap'><b>Panels</b> (snapshot as of a date)</div><div style='text-align:left;white-space:nowrap'>• datasets as known on as_of<br/>• split-adjusted to as_of</div>"]
+            FAC["<div style='white-space:nowrap'><b>Factors</b> (formulas)</div><div style='text-align:left;white-space:nowrap'>• independent functions<br/>• typed input / output<br/>• run in dependency order</div>"]
+            SBX["<div style='white-space:nowrap'><b>Sandbox</b> (optional)</div><div style='text-align:left;white-space:nowrap'>• materialized training sets<br/>• with their recipe</div>"]
+            PAN --> FAC -.-> SBX
+        end
+
+        MCP -->|"tickers, dates, as_of"| ENG
     end
 
-    subgraph MCP["<b>MCP server</b> · AI agents"]
-        direction LR
-        ASK["<div style='white-space:nowrap'><b>Guardrail</b> (no look-ahead)</div><div style='text-align:left;white-space:nowrap'>• every tool needs as_of</div>"]
-        SHOW["<div style='white-space:nowrap'><b>Transparency</b> (shows its work)</div><div style='text-align:left;white-space:nowrap'>• SQL that ran<br/>• factor code</div>"]
-        SAVE["<div style='white-space:nowrap'><b>Reproducibility</b> (saved training sets)</div><div style='text-align:left;white-space:nowrap'>• each logged with its recipe</div>"]
-        ASK ~~~ SHOW ~~~ SAVE
-    end
 
-    SRC --> ING --> TRF --> SRV --> MCP
+    SRC --> ING --> TRF --> SRV
 
     classDef src fill:#e6e8ec,stroke:#6b7385,color:#1f2330
     classDef box fill:#ffffff,stroke:#6f4fd0,color:#1f2330
     class TII,SEC src
-    class FETCH,RAW,STG,INT,DS,PAN,FAC,ENG,ASK,SHOW,SAVE box
+    class FETCH,RAW,STG,INT,DS,PAN,FAC,SBX,MCP box
     style SRC fill:#f4f5f7,stroke:#6b7385
     style ING fill:#f4f1fd,stroke:#a48fe0
     style TRF fill:#f4f1fd,stroke:#a48fe0
     style SRV fill:#f4f1fd,stroke:#a48fe0
-    style MCP fill:#f4f1fd,stroke:#a48fe0
+    style ENG fill:#ffffff,stroke:#a48fe0,stroke-dasharray:4
 ```
 
 ### Ingestion (`ingestion/`)
