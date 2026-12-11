@@ -2,7 +2,58 @@
 
 ## Layers
 
-![Lineage: raw sources → staging → intermediate → datasets → factors (MCP server)](docs/lineage.png)
+```mermaid
+flowchart TB
+    subgraph SRC["<b>Sources</b>"]
+        direction LR
+        TII["<div style='white-space:nowrap'><b>Tiingo</b> (market data)</div><div style='text-align:left;white-space:nowrap'>• daily prices<br/>• splits, dividends</div>"]
+        SEC["<div style='white-space:nowrap'><b>SEC EDGAR</b> (fundamentals)</div><div style='text-align:left;white-space:nowrap'>• 10-K / 10-Q filings<br/>• EPS</div>"]
+        TII ~~~ SEC
+    end
+
+    subgraph ING["<b>Ingestion</b> · Python, Parquet"]
+        direction LR
+        FETCH["<div style='white-space:nowrap'><b>Catch-up fetch</b> (get what's new)</div><div style='text-align:left;white-space:nowrap'>• backfill from 2010<br/>• re-pull last 7 days<br/>• completed days only</div>"]
+        RAW["<div style='white-space:nowrap'><b>Raw Parquet</b> (keep everything)</div><div style='text-align:left;white-space:nowrap'>• append-only<br/>• ingested_at on every row</div>"]
+        FETCH --> RAW
+    end
+
+    subgraph TRF["<b>Transformation</b> · dbt on DuckDB"]
+        direction LR
+        STG["<div style='white-space:nowrap'><b>Staging</b> (clean)</div><div style='text-align:left;white-space:nowrap'>• rename, cast, filter<br/>• no joins</div>"]
+        INT["<div style='white-space:nowrap'><b>Intermediate</b> (building blocks)</div><div style='text-align:left;white-space:nowrap'>• ticker ↔ CIK map<br/>• splits<br/>• EPS versions</div>"]
+        DS["<div style='white-space:nowrap'><b>Datasets</b> (point-in-time truth)</div><div style='text-align:left;white-space:nowrap'>• every version kept<br/>• known_as_of, known_until<br/>• incremental</div>"]
+        STG --> INT --> DS
+    end
+
+    subgraph SRV["<b>Serving</b> · Python, pandas, pandera"]
+        direction LR
+        PAN["<div style='white-space:nowrap'><b>Panels</b> (snapshot as of a date)</div><div style='text-align:left;white-space:nowrap'>• only what was known<br/>• split-adjusted to as_of</div>"]
+        FAC["<div style='white-space:nowrap'><b>Factors</b> (formulas)</div><div style='text-align:left;white-space:nowrap'>• independent functions<br/>• typed input / output</div>"]
+        ENG["<div style='white-space:nowrap'><b>Engine</b> (orchestrate)</div><div style='text-align:left;white-space:nowrap'>• loads panels once<br/>• runs factors in order<br/>• nothing precomputed</div>"]
+        PAN --> FAC --> ENG
+    end
+
+    subgraph MCP["<b>MCP server</b> · AI agents"]
+        direction LR
+        ASK["<div style='white-space:nowrap'><b>Guardrail</b> (no look-ahead)</div><div style='text-align:left;white-space:nowrap'>• every tool needs as_of</div>"]
+        SHOW["<div style='white-space:nowrap'><b>Transparency</b> (shows its work)</div><div style='text-align:left;white-space:nowrap'>• SQL that ran<br/>• factor code</div>"]
+        SAVE["<div style='white-space:nowrap'><b>Reproducibility</b> (saved training sets)</div><div style='text-align:left;white-space:nowrap'>• each logged with its recipe</div>"]
+        ASK ~~~ SHOW ~~~ SAVE
+    end
+
+    SRC --> ING --> TRF --> SRV --> MCP
+
+    classDef src fill:#e6e8ec,stroke:#6b7385,color:#1f2330
+    classDef box fill:#ffffff,stroke:#6f4fd0,color:#1f2330
+    class TII,SEC src
+    class FETCH,RAW,STG,INT,DS,PAN,FAC,ENG,ASK,SHOW,SAVE box
+    style SRC fill:#f4f5f7,stroke:#6b7385
+    style ING fill:#f4f1fd,stroke:#a48fe0
+    style TRF fill:#f4f1fd,stroke:#a48fe0
+    style SRV fill:#f4f1fd,stroke:#a48fe0
+    style MCP fill:#f4f1fd,stroke:#a48fe0
+```
 
 ### Ingestion (`ingestion/`)
 - **Tech:** Python (uv), requests, Parquet. Free data from Tiingo (prices) and SEC EDGAR (filings).
