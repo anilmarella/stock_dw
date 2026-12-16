@@ -67,26 +67,46 @@ flowchart TB
 
 ---
 
-## Key decisions
-- **Factors are computed on request, never stored.** A stored value reflects the latest data, so it's wrong for any earlier `as_of`.
-- **Vendor-adjusted prices are dropped.** They're adjusted as of today, which is look-ahead; split adjustment is computed per `as_of`.
-- **Point-in-time lives in the panels, not the formulas.** Researchers write plain pandas; they can't leak the future by mistake.
-- **No raw-SQL tool for agents.** Every tool requires `as_of`, so an agent can't bypass the rules.
-- **Typed factor outputs**, checked on every run: wrong columns, types or duplicate rows fail loudly.
-- **Built for scale:** append-only raw, incremental models, and each panel loaded once per request no matter how many factors use it.
-
----
-
 ## Demo
-Prompts to run in Claude with the MCP server connected:
 
-1. *"What stocks do you have data for as of today?"*
-2. *"Show NVDA prices for June 2021 as of 2021-06-30, then as of today. Why are they different?"* (split basis)
-3. *"Show NVDA's pe_ratio for February 2021 as of 2021-03-01. Why does it jump on 2021-02-26?"* (filing delay)
-4. *"Show AAPL's volume for 2026-11-09 as of 2026-11-10 and as of 2026-11-12."* (data correction)
-5. *"What factors are available? Show me how beta_252d is computed."* (transparent formulas)
-6. *"Get mom_12_1, vol_63d and beta_252d for the tech stocks in 2024 as of 2024-12-31, rank them, and save it as tech_2024."* (training set with its recipe)
-7. *"What training sets are saved, and how was tech_2024 built?"*
+### Starting instructions
+```
+Answer only with the stock_dw tools. Don't look anything up, guess or use what you already know. If the tools can't answer it, say so.
+```
+
+### Prompts
+```
+What stocks do we have data for?
+```
+
+```
+What factors are available?
+Show me how p/e is computed.
+```
+
+```
+Compare NVDA prices for June 2021 as of July 2021 vs as of today in a plot?
+```
+
+```
+Show NVDA's pe_ratio for February 2021 as of 2021-03-01. Why does it jump on 2021-02-26?
+```
+
+```
+Show AAPL's volume for 2026-11-09 as of 2026-11-10 and as of 2026-11-12.
+```
+
+```
+
+```
+
+```
+Get mom_12_1, vol_63d and beta_252d for the tech stocks in 2024 as of 2024-12-31, rank them, and save it as tech_2024.
+```
+
+```
+What training sets are saved, and how was tech_2024 built?
+```
 
 ---
 

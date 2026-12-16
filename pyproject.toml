@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "dbt>=2.0",
     "duckdb",
+    "matplotlib>=3.11.2",
     "mcp>=2.3.0",
     "pandas>=3.1.2",
     "pandera>=0.36.0",

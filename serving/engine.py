@@ -1,8 +1,9 @@
-"""compute(): run the requested factors and the factors they read, on panels loaded as known on as_of.
+"""compute(): panels and factors as known on as_of, in one table.
 
-The request fixes tickers, start, end and as_of. Walking the inputs backwards from start gives the first day
-each factor must produce and how early to load each panel; then panels are loaded once, factors run in
-dependency order, and only the requested factors and days are returned.
+The request fixes panels, factors, tickers, start, end and as_of. Walking the inputs backwards from start gives
+the first day each factor must produce and how early to load each panel; then panels are loaded once, factors
+run in dependency order, and the requested panels and factors are trimmed to start..end and joined onto the
+most granular grain (per-day values repeat on every ticker).
 """
 import inspect
 import logging
@@ -33,12 +34,16 @@ for f in REGISTRY.values():
             raise TypeError(f"{f.name}: parameter {param} must be typed DataFrame[{given.__name__}]")
 
 
-def compute(con, factor_names, as_of, tickers=None, start="1900-01-01", end=None):
-    """Returns (result, load_sql, code). result is one dataframe when all requested factors share a grain,
-    else {factor: dataframe}."""
+def compute(con, as_of, panel_names=(), factor_names=(), tickers=None, start="1900-01-01", end=None):
+    """Returns (dataframe, load_sql, code)."""
+    if not panel_names and not factor_names:
+        raise ValueError("ask for at least one panel or factor")
     unknown = set(factor_names) - set(REGISTRY)
     if unknown:
         raise ValueError(f"unknown factors: {sorted(unknown)}. Known: {sorted(REGISTRY)}")
+    unknown = set(panel_names) - set(SCHEMAS)
+    if unknown:
+        raise ValueError(f"unknown panels: {sorted(unknown)}. Known: {sorted(SCHEMAS)}")
     asked = tuple(sorted(t.upper() for t in tickers)) if tickers else ()  # () = all tickers
     start, end = pd.Timestamp(start), pd.Timestamp(end or as_of)
 
@@ -75,7 +80,7 @@ def compute(con, factor_names, as_of, tickers=None, start="1900-01-01", end=None
                 first_day[child] = min(first_day.get(child, need), need)
 
     # 3. each panel once per tickers, from the earliest day anyone needs
-    loads = {}
+    loads = {(panel, asked): start for panel in panel_names}
     for node in order:
         for inp in REGISTRY[node[0]].inputs:
             if isinstance(inp, PanelInput):
@@ -101,24 +106,30 @@ def compute(con, factor_names, as_of, tickers=None, start="1900-01-01", end=None
             args[inp.param or inp.name] = source[inp.name, tickers_for(inp, node[1])]
         outputs[node] = f.schema.validate(f.fn(**args).reset_index(drop=True))
 
-    # 6. only the requested factors and days
-    result = {}
-    for name in factor_names:
-        out = outputs[name, asked]
-        if "about_date" in out.columns:
-            days = pd.to_datetime(out["about_date"])
-            out = out[(days >= start) & (days <= end)]
-        result[name] = out.reset_index(drop=True)
-    log.info("computed %s (+%d inputs): %s rows", list(factor_names), len(order) - len(factor_names),
-             {n: len(df) for n, df in result.items()})
+    # 6. only the requested panels, factors and days, joined onto the most granular grain
+    frames = [(p, panels[p, asked], list(SCHEMAS[p].Config.unique)) for p in panel_names]
+    frames += [(n, outputs[n, asked], REGISTRY[n].grain) for n in factor_names]
+    seen = {}
+    for name, df, grain in frames:
+        for c in df.columns.difference(grain):
+            seen.setdefault(c, []).append(name)
+    trimmed = []
+    for name, df, grain in frames:
+        if "about_date" in df.columns:
+            days = pd.to_datetime(df["about_date"])
+            df = df[(days >= start) & (days <= end)]
+        clash = {c: f"{name}_{c}" for c in df.columns.difference(grain) if len(seen[c]) > 1}
+        trimmed.append((df.rename(columns=clash), grain))
+
+    trimmed.sort(key=lambda t: -len(t[1]))
+    result, finest = trimmed[0]
+    for df, grain in trimmed[1:]:
+        if not set(grain) <= set(finest):
+            raise ValueError(f"can't join grain {grain} onto {finest}")
+        result = result.merge(df, on=grain, how="outer" if grain == finest else "left")
+    result = result.sort_values(finest, ignore_index=True)
+    log.info("computed panels %s, factors %s (+%d inputs): %d rows", list(panel_names), list(factor_names),
+             len(order) - len(factor_names), len(result))
 
     code = {name: inspect.getsource(REGISTRY[name].fn) for name in dict.fromkeys(n for n, _ in order)}
-    grains = {tuple(REGISTRY[n].grain) for n in factor_names}
-    if len(grains) == 1:
-        grain = list(grains.pop())
-        frames = iter(result.values())
-        merged = next(frames)
-        for df in frames:
-            merged = merged.merge(df, on=grain, how="outer")
-        return merged.sort_values(grain, ignore_index=True), load_sql, code
     return result, load_sql, code

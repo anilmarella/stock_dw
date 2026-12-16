@@ -5,29 +5,36 @@ import logging
 import os
 import re
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 import duckdb
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.utilities.types import Image
 
 import engine
-import factors
-from panels import load
+from factors import REGISTRY
+from panels import SCHEMAS, panel_sql
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(os.getenv("STOCK_DW_DB", ROOT / "data/warehouse.duckdb"))
 SANDBOX = Path(os.getenv("STOCK_DW_SANDBOX", ROOT / "data/sandbox.duckdb"))
+PLOTS = ROOT / "data/plots"
 MAX_ROWS = 5000
 
 log = logging.getLogger("serving")
 mcp = MCPServer(
     "stock_dw",
     instructions=(
-        "Point-in-time US stock data (30 stocks + SPY, daily since 2010). "
-        "Every tool needs as_of (YYYY-MM-DD) and returns only what was known on that date. "
-        "Use today's date for the latest view. Factors are pandas functions; get_factors shows "
-        "the SQL that loaded the data and each factor's code. materialize_factors saves a result "
-        "as a table in the sandbox database."
+        "Point-in-time US stock data, daily since 2010; list_securities shows which stocks. "
+        "Every data tool needs as_of (YYYY-MM-DD) and returns only what was known on that date. "
+        "Use today's date for the latest view. Panels are datasets as known on as_of (list_panels); "
+        "factors are pandas functions on them (list_factors). get_data returns any panels and factors "
+        "in one table with the SQL and code that made it; materialize saves the same as a sandbox "
+        "table; plot charts it."
     ),
 )
 
@@ -40,8 +47,13 @@ def connect():
 def to_rows(df):
     if len(df) > MAX_ROWS:
         log.warning("result cut to %d of %d rows", MAX_ROWS, len(df))
-        df = df.head(MAX_ROWS)
-    return json.loads(df.to_json(orient="records", date_format="iso", date_unit="s"))
+    return json.loads(df.head(MAX_ROWS).to_json(orient="records", date_format="iso", date_unit="s"))
+
+
+def fetch(as_of, panels=None, factors=None, tickers=None, start="1900-01-01", end=None):
+    """The one data path: panels and factors as known on as_of, joined in one table. No row cap."""
+    with connect() as con:
+        return engine.compute(con, as_of, panels or [], factors or [], tickers, start, end)
 
 
 def query(sql, params):
@@ -66,14 +78,15 @@ def list_securities(as_of: str) -> list[dict]:
 
 
 @mcp.tool()
-def get_prices(ticker: str, start: str, end: str, as_of: str) -> list[dict]:
-    """Daily prices for one ticker from the prices panel, as known on as_of.
-    open/high/low/close/volume/dividend_cash are split-adjusted to the share basis on as_of;
-    raw_close is the price as printed that day. version_no > 1 means the value was corrected."""
-    params = {"as_of": as_of, "tickers": [ticker.upper()], "start": start, "end": end, "lookback": 0}
-    with connect() as con:
-        df = load(con, "prices", params)
-    return to_rows(df.drop(columns="ticker"))
+def list_panels() -> list[dict]:
+    """Every panel (a dataset as known on as_of, split-adjusted to the share basis on as_of):
+    name, grain, columns and types, SQL."""
+    return [
+        {"name": n, "grain": list(m.Config.unique),
+         "columns": {c: str(col.dtype) for c, col in m.to_schema().columns.items()},
+         "sql": panel_sql(n)}
+        for n, m in SCHEMAS.items()
+    ]
 
 
 @mcp.tool()
@@ -85,35 +98,30 @@ def list_factors() -> list[dict]:
          "columns": {c: str(col.dtype) for c, col in f.schema.to_schema().columns.items()},
          "inputs": [{"type": type(i).__name__, **asdict(i)} for i in f.inputs],
          "code": inspect.getsource(f.fn)}
-        for f in factors.REGISTRY.values()
+        for f in REGISTRY.values()
     ]
 
 
 @mcp.tool()
-def get_factors(factor_names: list[str], as_of: str, tickers: list[str] | None = None,
-                start: str = "1900-01-01", end: str | None = None) -> dict:
-    """Factor values as known on as_of, one column per factor. end defaults to as_of.
-    Factors with different grains (per ticker and day vs per day) come back as separate tables.
-    Also returns the SQL that loaded the data and the code of every factor that ran."""
-    with connect() as con:
-        result, load_sql, code = engine.compute(con, factor_names, as_of, tickers, start, end)
-    if isinstance(result, dict):
-        tables = {n: {"row_count": len(df), "rows": to_rows(df)} for n, df in result.items()}
-        return {"tables": tables, "load_sql": load_sql, "factor_code": code}
-    return {"row_count": len(result), "rows": to_rows(result), "load_sql": load_sql, "factor_code": code}
+def get_data(as_of: str, panels: list[str] | None = None, factors: list[str] | None = None,
+             tickers: list[str] | None = None, start: str = "1900-01-01", end: str | None = None) -> dict:
+    """Panels and factors as known on as_of, in one table keyed by ticker and day. end defaults to as_of.
+    Per-day factors repeat on every ticker. A column found in two panels is prefixed with its panel name.
+    In prices, raw_close is the price as printed that day and version_no > 1 means a corrected value.
+    Also returns the SQL that loaded the panels and the code of every factor that ran."""
+    df, load_sql, code = fetch(as_of, panels, factors, tickers, start, end)
+    return {"row_count": len(df), "truncated": len(df) > MAX_ROWS, "rows": to_rows(df),
+            "load_sql": load_sql, "factor_code": code}
 
 
 @mcp.tool()
-def materialize_factors(table: str, factor_names: list[str], as_of: str, tickers: list[str] | None = None,
-                        start: str = "1900-01-01", end: str | None = None) -> dict:
-    """Compute factors like get_factors and save them as a table in the sandbox database
-    (replacing a table of the same name). All factors must share a grain. The request is logged in _manifest."""
+def materialize(table: str, as_of: str, panels: list[str] | None = None, factors: list[str] | None = None,
+                tickers: list[str] | None = None, start: str = "1900-01-01", end: str | None = None) -> dict:
+    """Get data like get_data and save it as a table in the sandbox database (replacing a table of the
+    same name). The request is logged in _manifest."""
     if not re.fullmatch(r"[a-z_][a-z0-9_]*", table):
         raise ValueError("table must be lowercase letters, digits and _")
-    with connect() as con:
-        df, _, _ = engine.compute(con, factor_names, as_of, tickers, start, end)
-    if isinstance(df, dict):
-        raise ValueError("factors have different grains; materialize them in separate tables")
+    df, _, _ = fetch(as_of, panels, factors, tickers, start, end)
     with duckdb.connect(str(SANDBOX)) as sbx:
         sbx.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
         sbx.execute("""
@@ -121,8 +129,11 @@ def materialize_factors(table: str, factor_names: list[str], as_of: str, tickers
                 table_name VARCHAR, factors VARCHAR[], tickers VARCHAR[], as_of DATE,
                 start_date DATE, end_date DATE, row_count BIGINT, created_at TIMESTAMPTZ
             )""")
-        sbx.execute("INSERT INTO _manifest VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",
-                    [table, factor_names, tickers, as_of, start, end or as_of, len(df)])
+        sbx.execute("ALTER TABLE _manifest ADD COLUMN IF NOT EXISTS panels VARCHAR[]")
+        sbx.execute("""
+            INSERT INTO _manifest (table_name, panels, factors, tickers, as_of, start_date, end_date, row_count, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())""",
+                    [table, panels, factors, tickers, as_of, start, end or as_of, len(df)])
     log.info("saved %s: %d rows to %s", table, len(df), SANDBOX)
     return {"table": table, "row_count": len(df), "database": str(SANDBOX)}
 
@@ -134,6 +145,36 @@ def list_materialized() -> list[dict]:
         return []
     with duckdb.connect(str(SANDBOX), read_only=True) as sbx:
         return to_rows(sbx.execute("SELECT * FROM _manifest ORDER BY created_at").df())
+
+
+@mcp.tool()
+def plot(y: str, as_of: str, panels: list[str] | None = None, factors: list[str] | None = None,
+         tickers: list[str] | None = None, start: str = "1900-01-01", end: str | None = None,
+         compare_as_of: list[str] | None = None) -> Image:
+    """Line chart of one column (y) of get_data's result, one line per ticker (one line for per-day factors).
+    Takes get_data's arguments. compare_as_of: optional as_of dates to overlay, to show what changed.
+    Reads the full result (no row cap) and returns only the image."""
+    per_day = y in REGISTRY and "ticker" not in REGISTRY[y].grain
+    fig, ax = plt.subplots(figsize=(10, 5))
+    for d in compare_as_of or [as_of]:
+        df, _, _ = fetch(d, panels, factors, tickers, start, end or as_of)
+        if y not in df:
+            raise ValueError(f"{y!r} not in result; columns: {list(df.columns)}")
+        groups = [(None, df.drop_duplicates("about_date"))] if per_day else df.groupby("ticker")
+        for ticker, g in groups:
+            label = " ".join(x for x in [ticker, f"as of {d}" if compare_as_of else None] if x)
+            ax.plot(g["about_date"], g[y], label=label or y)
+        log.info("plot %s as of %s: %d rows", y, d, len(df))
+    ax.set_title(y)
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.autofmt_xdate()
+    PLOTS.mkdir(parents=True, exist_ok=True)
+    path = PLOTS / f"{y}_{datetime.now():%Y%m%d_%H%M%S}.png"
+    fig.savefig(path, dpi=120, bbox_inches="tight")
+    plt.close(fig)
+    log.info("saved %s", path)
+    return Image(path=path)
 
 
 if __name__ == "__main__":
