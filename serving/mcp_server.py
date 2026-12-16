@@ -10,6 +10,7 @@ from pathlib import Path
 
 import duckdb
 import matplotlib
+import pandas as pd
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mcp.server.mcpserver import MCPServer
@@ -34,7 +35,7 @@ mcp = MCPServer(
         "Use today's date for the latest view. Panels are datasets as known on as_of (list_panels); "
         "factors are pandas functions on them (list_factors). get_data returns any panels and factors "
         "in one table with the SQL and code that made it; materialize saves the same as a sandbox "
-        "table; plot charts it."
+        "table; plot charts it with your matplotlib code and returns exact values."
     ),
 )
 
@@ -148,33 +149,55 @@ def list_materialized() -> list[dict]:
 
 
 @mcp.tool()
-def plot(y: str, as_of: str, panels: list[str] | None = None, factors: list[str] | None = None,
+def plot(code: str, as_of: str, panels: list[str] | None = None, factors: list[str] | None = None,
          tickers: list[str] | None = None, start: str = "1900-01-01", end: str | None = None,
-         compare_as_of: list[str] | None = None) -> Image:
-    """Line chart of one column (y) of get_data's result, one line per ticker (one line for per-day factors).
-    Takes get_data's arguments. compare_as_of: optional as_of dates to overlay, to show what changed.
-    Reads the full result (no row cap) and returns only the image."""
-    per_day = y in REGISTRY and "ticker" not in REGISTRY[y].grain
+         compare_as_of: list[str] | None = None) -> list[Image | str]:
+    """Chart get_data's result with your own matplotlib code. Takes get_data's arguments plus code.
+    code runs with df (the full result, no row cap), pd, plt, fig and ax (one axes, 10x5) defined;
+    draw on ax or replace fig. compare_as_of: fetch once per as_of date and stack the results,
+    with an as_of column to tell them apart.
+    Returns the image and, for each numeric column named in code, the dates its value changed
+    (or its range, if it changes often), so you can quote exact numbers."""
+    dates = compare_as_of or [as_of]
+    frames = [fetch(d, panels, factors, tickers, start, end or as_of)[0].assign(as_of=pd.Timestamp(d))
+              for d in dates]
+    df = pd.concat(frames, ignore_index=True)
+    if not compare_as_of:
+        df = df.drop(columns="as_of")
     fig, ax = plt.subplots(figsize=(10, 5))
-    for d in compare_as_of or [as_of]:
-        df, _, _ = fetch(d, panels, factors, tickers, start, end or as_of)
-        if y not in df:
-            raise ValueError(f"{y!r} not in result; columns: {list(df.columns)}")
-        groups = [(None, df.drop_duplicates("about_date"))] if per_day else df.groupby("ticker")
-        for ticker, g in groups:
-            label = " ".join(x for x in [ticker, f"as of {d}" if compare_as_of else None] if x)
-            ax.plot(g["about_date"], g[y], label=label or y)
-        log.info("plot %s as of %s: %d rows", y, d, len(df))
-    ax.set_title(y)
-    ax.grid(alpha=0.3)
-    ax.legend()
-    fig.autofmt_xdate()
+    env = {"df": df, "pd": pd, "plt": plt, "fig": fig, "ax": ax}
+    try:
+        exec(code, env)
+    except Exception as e:
+        plt.close("all")
+        log.warning("plot code failed: %s", e)
+        raise ValueError(f"plot code failed: {type(e).__name__}: {e}; columns: {list(df.columns)}")
+    fig = plt.gcf()
     PLOTS.mkdir(parents=True, exist_ok=True)
-    path = PLOTS / f"{y}_{datetime.now():%Y%m%d_%H%M%S}.png"
+    path = PLOTS / f"plot_{datetime.now():%Y%m%d_%H%M%S_%f}.png"
     fig.savefig(path, dpi=120, bbox_inches="tight")
-    plt.close(fig)
-    log.info("saved %s", path)
-    return Image(path=path)
+    plt.close("all")
+    log.info("plot: %d rows, saved %s", len(df), path)
+    return [Image(path=path), summarize(df, code)]
+
+
+def summarize(df, code):
+    keys = [c for c in ("ticker", "as_of") if c in df]
+    lines = []
+    for col in df.select_dtypes("number").columns:
+        if not re.search(rf"\b{col}\b", code):
+            continue
+        for key, g in (df.groupby(keys) if keys else [((), df)]):
+            name = " ".join(str(k.date() if isinstance(k, pd.Timestamp) else k) for k in key)
+            g = g.dropna(subset=[col])
+            steps = g[g[col].ne(g[col].shift())]
+            if len(steps) <= 12:
+                vals = ", ".join(f"{v:.4g} from {d:%Y-%m-%d}" for d, v in zip(steps["about_date"], steps[col]))
+            else:
+                vals = (f"{len(g)} days, first {g[col].iloc[0]:.4g}, last {g[col].iloc[-1]:.4g}, "
+                        f"min {g[col].min():.4g}, max {g[col].max():.4g}")
+            lines.append(f"{col} {name}: {vals}".replace("  ", " "))
+    return "\n".join(lines) or "no numeric columns named in code"
 
 
 if __name__ == "__main__":

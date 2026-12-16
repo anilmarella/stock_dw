@@ -129,6 +129,7 @@ Never stored. `cuml_split_factor` = running product of split factors since 2010 
 - **Tagging errors in SEC data are kept as filed.** AMZN's 2012 10-K swaps 2011 and 2012 quarterly EPS; the next filing fixes it.
 - **Gaps in quarterly EPS:** TSLA 2012–2016 and GOOGL 2015 (Alphabet change).
 - **XOM fundamentals** only start in Aug 2026 (new CIK).
+- **`plot` runs Claude's matplotlib code unsandboxed** in the server process. The data comes through the `as_of` path, but the code itself could open the warehouse directly (bypassing `as_of`), read files or use the network. Accepted for a local, single-user demo.
 
 ## Demo highlights
 - **Splits:** NVDA (2021, 2024), AAPL (2014, 2020), TSLA, AMZN, GOOGL, AVGO, WMT. Naive adjusted prices show values nobody saw at the time.

@@ -76,32 +76,38 @@ Answer only with the stock_dw tools. Don't look anything up, guess or use what y
 
 ### Prompts
 ```
-What stocks do we have data for?
-```
-
-```
-What factors are available?
+-- Exploration
+Show me list of stocks do we have data for?
+Also, show me what factors are available?
 Show me how p/e is computed.
 ```
 
 ```
-Compare NVDA prices for June 2021 as of July 2021 vs as of today in a plot?
-```
-
-```
-Show NVDA's pe_ratio for February 2021 as of 2021-03-01. Why does it jump on 2021-02-26?
-```
-
-```
+-- Showing the point-in-timeness
+Show NVDA prices for June 2021 as of July 1st 2021 vs as of today
 Show AAPL's volume for 2026-11-09 as of 2026-11-10 and as of 2026-11-12.
 ```
 
 ```
+-- Plots and the customization
 
-```
+Plot NVDA's quarterly EPS and TTM EPS for the last 4 quarters, as of today, as two step lines. Mark each quarter end with a gray dotted line and each filing date with a green dashed line, with an arrow from quarter end to filing date. Label each filing with its date, quarter EPS and TTM EPS, and extend the x-axis a few weeks past today so no label is cut off.
 
-```
+
 Get mom_12_1, vol_63d and beta_252d for the tech stocks in 2024 as of 2024-12-31, rank them, and save it as tech_2024.
+
+```
+
+```
+
+```
+
+```
+
+```
+
+```
+
 ```
 
 ```
