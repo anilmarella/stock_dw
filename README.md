@@ -71,47 +71,33 @@ flowchart TB
 
 ### Starting instructions
 ```
-Answer only with the stock_dw tools. Don't look anything up, guess or use what you already know. If the tools can't answer it, say so.
+Answer only with the stock_dw tools. Don't look anything up, guess or use what you already know. If the tools can't answer it, say so. Always share link to a plot image that is returned by the tools if applicable
 ```
 
 ### Prompts
-```
--- Exploration
-Show me list of stocks do we have data for?
-Also, show me what factors are available?
-Show me how p/e is computed.
-```
 
+##### Showing the point-in-timeness
 ```
--- Showing the point-in-timeness
+Show me list of stocks do we have data for?
+
 Show NVDA prices for June 2021 as of July 1st 2021 vs as of today
+
 Show AAPL's volume for 2026-11-09 as of 2026-11-10 and as of 2026-11-12.
 ```
 
+#### Plots and Exploration
 ```
--- Plots and the customization
-
 Plot NVDA's quarterly EPS and TTM EPS for the last 4 quarters, as of today, as two step lines. Mark each quarter end with a gray dotted line and each filing date with a green dashed line, with an arrow from quarter end to filing date. Label each filing with its date, quarter EPS and TTM EPS, and extend the x-axis a few weeks past today so no label is cut off.
-
-
-Get mom_12_1, vol_63d and beta_252d for the tech stocks in 2024 as of 2024-12-31, rank them, and save it as tech_2024.
-
 ```
 
+#### Materialization | training and validation sets
 ```
+Show me what are the factors that are available?
 
-```
+Get price, ret_1, ret_21d, mom_12_1, vol_63d and beta_252d for the META, AMZN, AAPL, NFLX, GOOGL for all of 2018 as of 2018-12-31, and save it as faang_train. save the same features for 2019 January as faang_validation
 
-```
+What training sets are saved, and how was faang_train built?
 
-```
-
-```
-
-```
-
-```
-What training sets are saved, and how was tech_2024 built?
 ```
 
 ---
