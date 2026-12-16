@@ -102,9 +102,9 @@ What training sets are saved, and how was faang_train built?
 
 ---
 
-## Known gaps
-- **Survivorship bias:** the list is today's large companies.
-- **Multi-class companies** (V, GOOGL, META) have incomplete per-share data.
-- **Split corrections aren't versioned;** prices are.
+## Not part of the work here
+- **No market cap or sectors:** Share counts aren't modeled yet.
+- **Custom computed fields (like ranks etc) can't be saved:** `materialize` saves panels and factors only.
+- **`plot` runs Claude's code unsandboxed:** fine locally, not for shared use.
 
 Full details: [DESIGN.md](DESIGN.md).
