@@ -1,8 +1,6 @@
 -- Earnings known after each filing: one row per security per filing date (known_as_of).
--- eps_last_quarter: the latest quarter. eps_ttm: the last 4 quarters summed, only if consecutive.
--- eps_annual: the latest fiscal year. Each uses the latest value filed by known_as_of,
--- on the share basis of known_as_of (cuml_split_factor_as_of_filing moves it to any later basis).
--- Incremental: only filing dates with newly ingested EPS are (re)built.
+-- Uses the latest value filed by then, on that day's share basis.
+-- Incremental: only filing dates with new EPS are rebuilt.
 {{ config(
     materialized='incremental',
     incremental_strategy='delete+insert',

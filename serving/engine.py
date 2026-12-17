@@ -1,10 +1,4 @@
-"""compute(): panels and factors as known on as_of, in one table.
-
-The request fixes panels, factors, tickers, start, end and as_of. Walking the inputs backwards from start gives
-the first day each factor must produce and how early to load each panel; then panels are loaded once, factors
-run in dependency order, and the requested panels and factors are trimmed to start..end and joined onto the
-most granular grain (per-day values repeat on every ticker).
-"""
+"""compute(): panels and factors as known on as_of, joined in one table."""
 import inspect
 import logging
 

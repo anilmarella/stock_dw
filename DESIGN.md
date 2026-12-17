@@ -212,7 +212,7 @@ flowchart LR
 - **SPY is prices only.** It's a fund with no company filings.
 - **A price needs a CIK.** Tickers missing from SEC's list are dropped.
 - **Repeated SEC facts** keep the first one ingested. Filings never change; corrections come as new filings.
-- **Factors in Python, not SQL.** The demo runs through MCP, and pandas is what researchers write.
+- **Factors in Python, not SQL.** Pandas is what researchers write.
 - **Claude writes plot code.** Fixed chart options kept running out (markers, two lines, custom labels).
 - **Rejected:**
 
@@ -242,14 +242,14 @@ flowchart LR
 - **Missing quarterly EPS:** TSLA 2012–2016, GOOGL 2015.
 - **New company IDs:** GOOGL (2015), DIS (2019) and XOM (2026) changed CIK. Older filings sit under the old CIK and aren't fetched (XOM's EPS starts Aug 2026).
 - **Look-ahead inside a formula** (e.g. `shift(-1)`) isn't blocked.
-- **`plot` runs Claude's code unsandboxed** in the server. It could open the warehouse directly (skipping `as_of`), read files or use the network. Accepted for a local, single-user demo.
+- **`plot` runs Claude's code unsandboxed** in the server. It could open the warehouse directly (skipping `as_of`), read files or use the network. Accepted for local, single-user use.
 - **Real price corrections are rare:** only volume revisions seen so far.
 
-## Running the demo
+## Running it
 - After changing the server: restart it, then start a **new** Claude session. A resumed session keeps the old tool definitions.
 - Close the DuckDB UI before `materialize` or `dbt build`; it locks the files.
 
-## Demo highlights
+## Worth checking
 - **Filing lag:** NVDA TTM EPS stays 7.91 from the 2026-10-25 quarter end until the 2026-12-09 filing, then 9.31.
 - **P/E look-ahead:** on 2021-02-01 NVDA's P/E was 86.7 (TTM EPS 6.11). Using the quarter by its end date gives 76.8 (TTM 6.89), which nobody could compute that day.
 - **Splits:** NVDA (2021, 2024), AAPL (2014, 2020), TSLA, AMZN, GOOGL, AVGO, WMT.

@@ -1,5 +1,5 @@
 # stock_dw
-Point-in-time stock data warehouse. Portfolio project. Design: DESIGN.md.
+Point-in-time stock data warehouse. Design: DESIGN.md.
 
 ## How to work
 - Keep answers short. No jargon. No long or repeated explanations.

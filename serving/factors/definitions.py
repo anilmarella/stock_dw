@@ -1,21 +1,7 @@
 """Factor definitions: add new factors here.
 
-A factor is an independent function:
-- inputs: a list of what it reads.
-    PanelInput("prices", lookback_days=7)          the prices panel, with 7 days of history before each output day
-    PanelInput("prices", lookback_days=380, tickers=["SPY"], param="spy")   always SPY, passed as `spy`
-    FactorInput("ret_1d", lookback_days=40)        another factor's output, with 40 days of history
-  lookback_days are calendar days of history each output day needs (1 year of trading days ~ 380).
-- Each input arrives as a plain dataframe holding only what was known on as_of.
-  Panels (serving/panels/<name>.sql), keyed by ticker, about_date:
-    prices    open, high, low, close, volume, dividend_cash (split-adjusted to as_of), raw_close, version_no,
-              known_as_of
-    earnings  eps_last_quarter, eps_ttm (last 4 quarters), eps_annual (last fiscal year), last_quarter_end,
-              last_fiscal_year_end, known_as_of (filing they came from)
-  A factor input has that factor's grain columns + its value column.
-- Its types say what goes in and what comes out: def ret_21d(ret_1d: DataFrame[Ret1d]) -> DataFrame[Ret21d].
-  The return schema holds the grain (key columns, from TickerDay or Day) + one column named after the factor.
-  The engine checks every result against it: column names, types, no duplicate keys, no empty keys.
+- inputs: the panels (PanelInput) and factors (FactorInput) it reads, with days of history needed.
+- Types say what goes in and out; the engine checks every result against the return schema.
 - Factors comparing stocks (ranks, medians) only see the tickers in the request.
 - Changing a formula means a new name (vol_63d_v2).
 """

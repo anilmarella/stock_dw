@@ -67,7 +67,7 @@ flowchart TB
 
 ---
 
-## Demo
+## Example prompts
 
 ### Starting instructions
 ```

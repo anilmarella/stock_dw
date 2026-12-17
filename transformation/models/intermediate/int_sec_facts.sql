@@ -1,5 +1,4 @@
 -- Every SEC XBRL fact from 10-K and 10-Q filings (and amendments), one row per fact per filing.
--- Building block: datasets like ds_eps pull one concept out of it and format it.
 -- Incremental: reads rows ingested since the last run and appends facts not stored yet.
 -- Repeats from daily SEC pulls collapse to the first one ingested.
 {{ config(materialized='incremental', incremental_strategy='append') }}

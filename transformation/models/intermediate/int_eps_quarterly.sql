@@ -1,9 +1,6 @@
 -- Quarterly diluted EPS. One row per quarter per distinct value; a restatement adds a row.
--- A quarter is identified by period_end (period_start can drift by a day between filings).
--- Q4 is often not filed on its own, so when a 10-K leaves it out: Q4 = full year - first 9 months.
--- eps_base = EPS x cuml_split_factor at filing, so values filed before and after a split compare.
--- Incremental: facts ingested since the last run are compared with the latest stored value
--- of their quarter; only new values (restatements, new quarters) are appended.
+-- When a 10-K leaves Q4 out: Q4 = full year - first 9 months.
+-- Incremental: only new values (restatements, new quarters) are appended.
 {{ config(materialized='incremental', incremental_strategy='append') }}
 
 WITH facts AS (
@@ -89,11 +86,7 @@ full_year AS (
     WHERE period_days BETWEEN 340 AND 380 AND form = '10-K'
 ),
 
--- Each 10-K's full-year value minus the latest 9-month value filed by then.
--- Skipped once the quarter itself has been filed: EPS doesn't add up exactly (share counts change
--- during the year), so mixing both would look like restatements that never happened.
--- Only from the year's own 10-K, not a 10-K/A or a later 10-K's comparison column: those can
--- restate the full year while the only 9-month value available is still the old one.
+-- Full year minus the latest 9 months, from the year's own 10-K. Skipped if Q4 itself was filed.
 derived_q4 AS (
     SELECT
         ann.security_key,

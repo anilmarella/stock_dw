@@ -1,9 +1,6 @@
 -- Unadjusted daily prices, every version. A new version only when values change between ingests.
--- As of date A: known_as_of <= A AND (known_until IS NULL OR known_until > A).
--- Split-adjusted close as seen on date A: close * cuml_split_factor / cuml_split_factor on A.
--- Incremental: reads rows ingested since the last run. For each day they touch, the stored current version
--- is reloaded, new versions are added after it, and its known_until is closed (delete + insert).
--- A split that arrives late or is corrected changes past cuml_split_factor: run with --full-refresh.
+-- Incremental: new ingests are compared with each day's current version.
+-- A late or corrected split needs --full-refresh.
 {{ config(
     materialized='incremental',
     incremental_strategy='delete+insert',
