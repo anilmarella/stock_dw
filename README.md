@@ -69,9 +69,16 @@ flowchart TB
 
 ## Example prompts
 
-### Starting instructions
+### Global instructions
 ```
-Answer only with the stock_dw tools. Don't look anything up, guess or use what you already know. If the tools can't answer it, say so. Always share link to a plot image that is returned by the tools if applicable
+For this session, follow these instructions as much as possible. Any special instruction that I give in the specific prompt takes precedence over these general instructions
+    - Answer only with the stock_dw tools only. 
+    - Do not look anything up, guess or use what you already know. 
+    - If the tools can't answer it, say so. 
+    - Do not use plot tool unless I ask for a plot. 
+    - When plotting, always share link to a plot image that is returned by the tools if applicable
+    - Prefer showing the results in a take when applicable. 
+    - Don't be too verbose and at the same time don't over summarize everything
 ```
 
 ### Prompts
@@ -87,7 +94,10 @@ Show AAPL's volume for 2026-11-09 as of 2026-11-10 and as of 2026-11-12.
 
 #### Plots
 ```
-Plot NVDA's quarterly EPS and TTM EPS for the last 4 quarters, as of today, as two step lines. Mark each quarter end with a gray dotted line and each filing date with a green dashed line, with an arrow from quarter end to filing date. Label each filing with its date, quarter EPS and TTM EPS, and extend the x-axis a few weeks past today so no label is cut off.
+Plot NVDA's quarterly EPS for the last 4 quarters, as of today. 
+Mark each quarter end date with a gray dotted line and each filing date with a green dashed line, with an arrow from quarter end to filing date. 
+Label each quarter end line with it's date and filing line with its date, quarter EPS.
+Extend the x-axis a few weeks past today so no label is cut off.
 ```
 
 #### Training and validation sets
