@@ -37,7 +37,7 @@ flowchart TB
 
     subgraph SRV["<span style='font-size:18px;color:#1f2330'><b>Serving</b> · Python, pandas, pandera</span>"]
         direction TB
-        MCP["<div style='white-space:nowrap'><b>MCP server</b> (entry point for AI agents)</div><table style='white-space:nowrap;border-collapse:collapse'><tr><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>tool</th><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>input</th><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>output</th></tr><tr><td style='text-align:left;padding:2px 10px'>list_securities</td><td style='text-align:left;padding:2px 10px'>as_of</td><td style='text-align:left;padding:2px 10px'>tickers with data</td></tr><tr><td style='text-align:left;padding:2px 10px'>get_prices</td><td style='text-align:left;padding:2px 10px'>ticker, dates, as_of</td><td style='text-align:left;padding:2px 10px'>daily prices</td></tr><tr><td style='text-align:left;padding:2px 10px'>list_factors</td><td style='text-align:left;padding:2px 10px'>—</td><td style='text-align:left;padding:2px 10px'>formulas, inputs, schemas</td></tr><tr><td style='text-align:left;padding:2px 10px'>get_factors</td><td style='text-align:left;padding:2px 10px'>factors, tickers, dates, as_of</td><td style='text-align:left;padding:2px 10px'>values + SQL + code</td></tr><tr><td style='text-align:left;padding:2px 10px'>materialize_factors</td><td style='text-align:left;padding:2px 10px'>same + table name</td><td style='text-align:left;padding:2px 10px'>saved training set</td></tr><tr><td style='text-align:left;padding:2px 10px'>list_materialized</td><td style='text-align:left;padding:2px 10px'>—</td><td style='text-align:left;padding:2px 10px'>saved sets + recipes</td></tr></table>"]
+        MCP["<div style='white-space:nowrap'><b>MCP server</b> (entry point for AI agents)</div><table style='white-space:nowrap;border-collapse:collapse'><tr><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>tool</th><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>input</th><th style='text-align:left;padding:2px 10px;border-bottom:1px solid #a48fe0'>output</th></tr><tr><td style='text-align:left;padding:2px 10px'>list_securities</td><td style='text-align:left;padding:2px 10px'>as_of</td><td style='text-align:left;padding:2px 10px'>tickers with data</td></tr><tr><td style='text-align:left;padding:2px 10px'>list_panels</td><td style='text-align:left;padding:2px 10px'>—</td><td style='text-align:left;padding:2px 10px'>datasets, columns, SQL</td></tr><tr><td style='text-align:left;padding:2px 10px'>list_factors</td><td style='text-align:left;padding:2px 10px'>—</td><td style='text-align:left;padding:2px 10px'>formulas, inputs, schemas</td></tr><tr><td style='text-align:left;padding:2px 10px'>get_data</td><td style='text-align:left;padding:2px 10px'>panels, factors, tickers, dates, as_of</td><td style='text-align:left;padding:2px 10px'>one table + SQL + code</td></tr><tr><td style='text-align:left;padding:2px 10px'>materialize</td><td style='text-align:left;padding:2px 10px'>same + table name</td><td style='text-align:left;padding:2px 10px'>saved training set</td></tr><tr><td style='text-align:left;padding:2px 10px'>list_materialized</td><td style='text-align:left;padding:2px 10px'>—</td><td style='text-align:left;padding:2px 10px'>saved sets + recipes</td></tr><tr><td style='text-align:left;padding:2px 10px'>plot</td><td style='text-align:left;padding:2px 10px'>same + chart code</td><td style='text-align:left;padding:2px 10px'>chart image + exact values</td></tr></table>"]
 
         subgraph ENG["<span style='color:#1f2330'><b>Engine</b> · runs per request, on the fly, nothing precomputed</span>"]
             direction LR
@@ -76,28 +76,27 @@ Answer only with the stock_dw tools. Don't look anything up, guess or use what y
 
 ### Prompts
 
-##### Showing the point-in-timeness
+#### Point-in-time
 ```
-Show me list of stocks do we have data for?
+Which stocks do we have data for?
 
 Show NVDA prices for June 2021 as of July 1st 2021 vs as of today
 
 Show AAPL's volume for 2026-11-09 as of 2026-11-10 and as of 2026-11-12.
 ```
 
-#### Plots and Exploration
+#### Plots
 ```
 Plot NVDA's quarterly EPS and TTM EPS for the last 4 quarters, as of today, as two step lines. Mark each quarter end with a gray dotted line and each filing date with a green dashed line, with an arrow from quarter end to filing date. Label each filing with its date, quarter EPS and TTM EPS, and extend the x-axis a few weeks past today so no label is cut off.
 ```
 
-#### Materialization | training and validation sets
+#### Training and validation sets
 ```
 Show me what are the factors that are available?
 
-Get price, ret_1, ret_21d, mom_12_1, vol_63d and beta_252d for the META, AMZN, AAPL, NFLX, GOOGL for all of 2018 as of 2018-12-31, and save it as faang_train. save the same features for 2019 January as faang_validation
+Get prices, ret_1d, ret_21d, mom_12_1, vol_63d and beta_252d for META, AMZN, AAPL, NFLX, GOOGL for all of 2018 as of 2018-12-31, and save it as faang_train. save the same features for 2019 January as faang_validation
 
 What training sets are saved, and how was faang_train built?
-
 ```
 
 ---
